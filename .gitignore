@@ -10,3 +10,7 @@ venv/
 .pytest_cache/
 .coverage
 outputs/
+**/bin/
+**/obj/
+languages/rust/target/
+languages/java/*.class

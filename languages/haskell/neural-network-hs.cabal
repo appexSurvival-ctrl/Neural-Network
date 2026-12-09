@@ -1,0 +1,12 @@
+cabal-version: 2.4
+name:          neural-network-hs
+version:       0.1.0
+build-type:    Simple
+
+executable neural-network-hs
+  main-is:          Main.hs
+  other-modules:    TypeSafeNN
+  hs-source-dirs:   app, src
+  default-language: Haskell2010
+  build-depends:    base >= 4.14 && < 5
+  ghc-options:      -Wall -O2

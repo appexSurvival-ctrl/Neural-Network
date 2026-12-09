@@ -327,6 +327,41 @@ class Tensor:
             out._backward = _backward
         return out
 
+    def slice_cols(self, start: int, end: int) -> Tensor:
+        """Slice columns [start:end] from a 2D tensor with exact autograd."""
+        if len(self.shape) != 2:
+            raise ValueError(f"slice_cols requires 2D tensor, got {self.shape}")
+        rows, cols = self.shape
+        if not (0 <= start <= end <= cols):
+            raise ValueError(f"Invalid column slice [{start}:{end}] for width {cols}")
+        width = end - start
+        out_data: list[float] = []
+        for r in range(rows):
+            base = r * cols
+            out_data.extend(self.data[base + start:base + end])
+        req = self.requires_grad and _GRAD_ENABLED
+        out = Tensor._from_raw(
+            out_data,
+            (rows, width),
+            requires_grad=req,
+            _children=(self,),
+            _op=f"slice[{start}:{end}]",
+        )
+        if req:
+
+            def _backward() -> None:
+                if self.requires_grad and out.grad is not None:
+                    g = self._ensure_grad()
+                    og = out.grad
+                    for r in range(rows):
+                        dst = r * cols + start
+                        src = r * width
+                        for c in range(width):
+                            g[dst + c] += og[src + c]
+
+            out._backward = _backward
+        return out
+
     def _binary_op(
         self,
         other: Tensor | int | float | list,

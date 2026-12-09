@@ -1,5 +1,6 @@
 """nn_scratch: From-scratch optimized neural network and autograd engine."""
 
+from .cnn import Conv2D, Flatten, MaxPool2D
 from .data import (
     DataLoader,
     StandardScaler,
@@ -27,6 +28,7 @@ from .nn import (
     Tanh,
 )
 from .optim import SGD, AdamW, CosineAnnealingLR, StepLR, clip_grad_norm_
+from .rnn import LSTM, LSTMCell
 from .scalar import Value
 from .tensor import Tensor, no_grad, stack_tensors
 from .trainer import TrainHistory, Trainer, accuracy_from_logits, sparkline
@@ -50,6 +52,11 @@ __all__ = [
     "ScalarNeuron",
     "ScalarLayer",
     "ScalarMLP",
+    "Conv2D",
+    "MaxPool2D",
+    "Flatten",
+    "LSTMCell",
+    "LSTM",
     "MSELoss",
     "BCEWithLogitsLoss",
     "CrossEntropyLoss",
