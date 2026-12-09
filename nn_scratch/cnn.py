@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 
+from .accel import col2im_fast, gemm_to_nchw, im2col_fast, nchw_to_gemm_grad
 from .nn import Module
 from .tensor import Tensor, _GRAD_ENABLED, _matmul_raw, _transpose_2d_raw
 
@@ -19,7 +20,7 @@ class Flatten(Module):
 
 
 class Conv2D(Module):
-    """2D Convolution implemented via im2col + C-accelerated map(mul) GEMM."""
+    """2D Convolution implemented via im2col + accelerated GEMM."""
 
     def __init__(
         self,
@@ -41,7 +42,6 @@ class Conv2D(Module):
         fan_in = in_channels * kernel_size * kernel_size
         std = math.sqrt(2.0 / fan_in)
         rng = random.Random(seed)
-        # Stored as (out_channels, in_channels * k * k) for direct matmul
         w_data = [rng.gauss(0.0, std) for _ in range(out_channels * fan_in)]
         self.weight = Tensor._from_raw(
             w_data, (out_channels, fan_in), requires_grad=True
@@ -55,9 +55,7 @@ class Conv2D(Module):
         if c_in != self.in_channels:
             raise ValueError(f"Expected {self.in_channels} channels, got {c_in}")
 
-        k = self.kernel_size
-        s = self.stride
-        p = self.padding
+        k, s, p = self.kernel_size, self.stride, self.padding
         h_out = (h + 2 * p - k) // s + 1
         w_out = (w + 2 * p - k) // s + 1
         if h_out <= 0 or w_out <= 0:
@@ -65,55 +63,13 @@ class Conv2D(Module):
 
         patch_dim = c_in * k * k
         num_patches = b * h_out * w_out
+        col, _, _ = im2col_fast(x.data, b, c_in, h, w, k, s, p)
 
-        # im2col: (B * H_out * W_out, C_in * k * k)
-        col = [0.0] * (num_patches * patch_dim)
-        x_data = x.data
-        hw = h * w
-        chw = c_in * hw
-
-        row_idx = 0
-        for n in range(b):
-            n_off = n * chw
-            for oh in range(h_out):
-                ih0 = oh * s - p
-                for ow in range(w_out):
-                    iw0 = ow * s - p
-                    dst_base = row_idx * patch_dim
-                    col_pos = 0
-                    for c in range(c_in):
-                        c_off = n_off + c * hw
-                        for kh in range(k):
-                            ih = ih0 + kh
-                            if 0 <= ih < h:
-                                row_off = c_off + ih * w
-                                for kw in range(k):
-                                    iw = iw0 + kw
-                                    if 0 <= iw < w:
-                                        col[dst_base + col_pos] = x_data[row_off + iw]
-                                    col_pos += 1
-                            else:
-                                col_pos += k
-                    row_idx += 1
-
-        # Matmul: (num_patches, patch_dim) @ (patch_dim, out_channels)
         w_t = _transpose_2d_raw(self.weight.data, self.out_channels, patch_dim)
         gemm = _matmul_raw(col, num_patches, patch_dim, w_t, self.out_channels)
 
-        # Reorder (B, H_out, W_out, C_out) -> (B, C_out, H_out, W_out) + bias
-        spatial_out = h_out * w_out
-        out_data = [0.0] * (b * self.out_channels * spatial_out)
         b_data = self.bias.data if self.bias is not None else None
-        for n in range(b):
-            for oh in range(h_out):
-                for ow in range(w_out):
-                    src_base = ((n * h_out + oh) * w_out + ow) * self.out_channels
-                    sp = oh * w_out + ow
-                    for oc in range(self.out_channels):
-                        val = gemm[src_base + oc]
-                        if b_data is not None:
-                            val += b_data[oc]
-                        out_data[(n * self.out_channels + oc) * spatial_out + sp] = val
+        out_data = gemm_to_nchw(gemm, b, h_out, w_out, self.out_channels, b_data)
 
         children = [x, self.weight]
         if self.bias is not None:
@@ -132,18 +88,7 @@ class Conv2D(Module):
             def _backward() -> None:
                 if out.grad is None:
                     return
-                og = out.grad
-                # Reorder og (B, C_out, H_out, W_out) -> d_gemm (num_patches, C_out)
-                d_gemm = [0.0] * (num_patches * self.out_channels)
-                for n in range(b):
-                    for oh in range(h_out):
-                        for ow in range(w_out):
-                            dst_base = ((n * h_out + oh) * w_out + ow) * self.out_channels
-                            sp = oh * w_out + ow
-                            for oc in range(self.out_channels):
-                                d_gemm[dst_base + oc] = og[
-                                    (n * self.out_channels + oc) * spatial_out + sp
-                                ]
+                d_gemm = nchw_to_gemm_grad(out.grad, b, h_out, w_out, self.out_channels)
 
                 if self.bias is not None and self.bias.requires_grad:
                     gb = self.bias._ensure_grad()
@@ -161,30 +106,10 @@ class Conv2D(Module):
                     d_col = _matmul_raw(
                         d_gemm, num_patches, self.out_channels, self.weight.data, patch_dim
                     )
+                    dx_flat = col2im_fast(d_col, b, c_in, h, w, k, s, p, h_out, w_out)
                     gx = x._ensure_grad()
-                    r_idx = 0
-                    for n in range(b):
-                        n_off = n * chw
-                        for oh in range(h_out):
-                            ih0 = oh * s - p
-                            for ow in range(w_out):
-                                iw0 = ow * s - p
-                                src_base = r_idx * patch_dim
-                                col_pos = 0
-                                for c in range(c_in):
-                                    c_off = n_off + c * hw
-                                    for kh in range(k):
-                                        ih = ih0 + kh
-                                        if 0 <= ih < h:
-                                            row_off = c_off + ih * w
-                                            for kw in range(k):
-                                                iw = iw0 + kw
-                                                if 0 <= iw < w:
-                                                    gx[row_off + iw] += d_col[src_base + col_pos]
-                                                col_pos += 1
-                                        else:
-                                            col_pos += k
-                                r_idx += 1
+                    for i in range(len(gx)):
+                        gx[i] += dx_flat[i]
 
             out._backward = _backward
         return out

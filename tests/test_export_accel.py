@@ -76,7 +76,7 @@ class TestExportAndAccel(unittest.TestCase):
 
     def test_backend_status_reports_active_backend(self) -> None:
         info = backend_status()
-        self.assertIn(info["backend"], ("native_ffi", "pure_python_map_gemm"))
+        self.assertIn(info["backend"], ("native_ffi", "numpy_blas", "pure_python_map_gemm"))
 
 
 if __name__ == "__main__":

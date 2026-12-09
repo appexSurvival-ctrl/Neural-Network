@@ -188,3 +188,16 @@ canvas {
 }
 .face-slot h3 { margin: 0; }
 .face-slot select, .face-slot input { width: 100%; font-size: 12px; }
+
+.cam-box {
+  display: grid; grid-template-columns: 320px 1fr; gap: 14px; margin: 12px 0;
+  background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+}
+.cam-wrap { position: relative; width: 320px; height: 240px; border-radius: 8px; overflow: hidden; background: #020617; }
+.cam-wrap video, .cam-wrap canvas {
+  position: absolute; top: 0; left: 0; width: 320px; height: 240px;
+  border: none; background: transparent;
+}
+.cam-actions { display: flex; flex-direction: column; gap: 8px; }
+.enroll-row { display: flex; gap: 6px; }
+.enroll-row input { flex: 1; min-width: 80px; }

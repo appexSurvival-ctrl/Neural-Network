@@ -11,25 +11,38 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 from nn_scratch.face import make_synthetic_faces  # noqa: E402
 
 
-def detect_face_bbox_opencv(raw_bytes: bytes) -> tuple[int, int, int, int] | None:
-    """Detect the largest frontal face bounding box (x, y, w, h) via OpenCV Haar Cascade."""
+def detect_faces_with_dims_opencv(
+    raw_bytes: bytes,
+) -> tuple[int, int, list[tuple[int, int, int, int]]]:
+    """Return (frame_width, frame_height, list of (x, y, w, h) face bounding boxes)."""
     import cv2
     import numpy as np
 
     buf = np.frombuffer(raw_bytes, dtype=np.uint8)
     bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
-    if bgr is None or not hasattr(cv2, "CascadeClassifier"):
-        return None
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    if bgr is None:
+        return 0, 0, []
+    h, w = bgr.shape[:2]
+    if not hasattr(cv2, "CascadeClassifier"):
+        return int(w), int(h), []
     cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
     if not os.path.exists(cascade_path):
-        return None
+        return int(w), int(h), []
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     detector = cv2.CascadeClassifier(cascade_path)
-    faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(20, 20))
-    if len(faces) == 0:
-        return None
-    x, y, w, h = max(faces, key=lambda rect: int(rect[2]) * int(rect[3]))
-    return int(x), int(y), int(w), int(h)
+    faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(24, 24))
+    boxes = sorted(
+        [(int(x), int(y), int(bw), int(bh)) for (x, y, bw, bh) in faces],
+        key=lambda r: r[2] * r[3],
+        reverse=True,
+    )
+    return int(w), int(h), boxes
+
+
+def detect_face_bbox_opencv(raw_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Detect the largest frontal face bounding box (x, y, w, h) via OpenCV Haar Cascade."""
+    _, _, boxes = detect_faces_with_dims_opencv(raw_bytes)
+    return boxes[0] if boxes else None
 
 
 class FacePipelineTF:

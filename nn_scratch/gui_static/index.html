@@ -296,19 +296,39 @@
       </div>
     </section>
 
-    <!-- TAB 7: FACE RECOGNITION PIPELINE (SCRATCH + TENSORFLOW + OPENCV) -->
+    <!-- TAB 7: FACE RECOGNITION PIPELINE (SCRATCH + TENSORFLOW + OPENCV + LIVE CAM) -->
     <section id="tab-face" class="panel-grid two-col">
       <div class="card">
         <div class="split-head">
           <div>
-            <h2>Face Verification Pipeline</h2>
-            <p class="muted">Select built-in identities or upload two real face photos (auto-cropped via OpenCV Haar Cascade).</p>
+            <h2>Live Camera &amp; Face Verification</h2>
+            <p class="muted">Allow browser camera access for live OpenCV face detection, or upload/pick portraits below.</p>
           </div>
           <select id="face-engine">
-            <option value="scratch">Engine: nn_scratch (Pure Python)</option>
             <option value="cuda">Engine: RTX CUDA GPU (PyTorch)</option>
+            <option value="scratch">Engine: nn_scratch (Pure Python)</option>
             <option value="tensorflow">Engine: TensorFlow 2 + OpenCV</option>
           </select>
+        </div>
+
+        <div class="cam-box">
+          <div class="cam-wrap">
+            <video id="cam-video" width="320" height="240" autoplay playsinline muted></video>
+            <canvas id="cam-overlay" width="320" height="240"></canvas>
+          </div>
+          <div class="cam-actions">
+            <button id="cam-enable" class="primary">Enable Camera</button>
+            <button id="cam-live">Live Detect: OFF</button>
+            <div class="enroll-row">
+              <input id="cam-enroll-name" type="text" value="Harsh" placeholder="Your Name" />
+              <button id="cam-enroll">Enroll Live Face</button>
+            </div>
+            <div class="btn-row">
+              <button id="cam-snap-a">Snap → Face A</button>
+              <button id="cam-snap-b">Snap → Face B</button>
+            </div>
+            <div id="cam-status" class="muted">Camera off. Click "Enable Camera" to grant permission.</div>
+          </div>
         </div>
 
         <div class="face-pair">

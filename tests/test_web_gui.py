@@ -54,7 +54,7 @@ class TestWebGuiServer(unittest.TestCase):
 
         step_res = self._post("/api/lab/step", {"epochs": 4})
         self.assertEqual(step_res["epoch"], 4)
-        self.assertEqual(len(step_res["grid_probs"]), 34 * 34 * 2)
+        self.assertEqual(len(step_res["grid_probs"]), 26 * 26 * 2)
         self.assertGreater(len(step_res["grad_health"]), 0)
 
         before = len(step_res["points"])
@@ -113,6 +113,23 @@ class TestWebGuiServer(unittest.TestCase):
 
         gpu_info = json.loads(self._get("/api/gpu").decode("utf-8"))
         self.assertIn("available", gpu_info)
+
+        import base64
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 48), color=(180, 140, 110)).save(buf, format="JPEG")
+        b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        enr = self._post("/api/face/enroll", {"name": "LiveTester", "b64": b64_img})
+        self.assertEqual(enr["enrolled"], "LiveTester")
+        self.assertGreaterEqual(enr["total_custom_identities"], 1)
+
+        det = self._post("/api/face/detect_live", {"b64": b64_img, "engine": "scratch"})
+        self.assertEqual(det["frame_w"], 64)
+        self.assertEqual(det["frame_h"], 48)
+        self.assertIsInstance(det["faces"], list)
 
     def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
         weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))

@@ -165,6 +165,7 @@ class GuiState:
         self.face_tf_stats: dict[str, Any] | None = None
         self.face_cuda: Any = None
         self.face_cuda_stats: dict[str, Any] | None = None
+        self.custom_faces: dict[str, list[list[list[float]]]] = {}
         self.init_lab({})
 
     def init_lab(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -204,6 +205,8 @@ class GuiState:
         else:
             optimizer = AdamW(model.parameters(), lr=lr, weight_decay=1e-3)
 
+        bx_tr = Tensor(x_tr)
+        bx_va = Tensor(x_va)
         self.lab = {
             "dataset": dataset,
             "n_classes": n_classes,
@@ -211,6 +214,8 @@ class GuiState:
             "y_tr": y_tr,
             "x_va": x_va,
             "y_va": y_va,
+            "bx_tr": bx_tr,
+            "bx_va": bx_va,
             "x_all": x_all,
             "y_all": y_raw,
             "scaler": scaler,
@@ -219,6 +224,7 @@ class GuiState:
             "loss_fn": CrossEntropyLoss(label_smoothing=0.02),
             "epoch": 0,
             "grad_health": [],
+            "grid_cache": None,
         }
         return self._lab_snapshot(train_loss=None, train_acc=None, grad_norm=0.0)
 
@@ -229,6 +235,8 @@ class GuiState:
         lab["y_tr"].append(c)
         lab["x_all"].append([float(x), float(y)])
         lab["y_all"].append(c)
+        lab["bx_tr"] = Tensor(lab["x_tr"])
+        lab["grid_cache"] = None
         return self._lab_snapshot(train_loss=None, train_acc=None, grad_norm=0.0)
 
     def step_lab(self, epochs: int = 3) -> dict[str, Any]:
@@ -236,9 +244,8 @@ class GuiState:
         model: MLP = lab["model"]
         opt = lab["optimizer"]
         loss_fn: CrossEntropyLoss = lab["loss_fn"]
-        x_tr, y_tr = lab["x_tr"], lab["y_tr"]
+        bx, y_tr = lab["bx_tr"], lab["y_tr"]
 
-        bx = Tensor(x_tr)
         train_loss = 0.0
         train_acc = 0.0
         grad_norm = 0.0
@@ -265,30 +272,34 @@ class GuiState:
         model: MLP = lab["model"]
         n_classes = lab["n_classes"]
         x_all = lab["x_all"]
-        xs = [p[0] for p in x_all]
-        ys = [p[1] for p in x_all]
-        xmin, xmax = min(xs) - 0.35, max(xs) + 0.35
-        ymin, ymax = min(ys) - 0.35, max(ys) + 0.35
 
-        res = 34
-        grid_pts: list[list[float]] = []
-        for gy in range(res):
-            wy = ymax - (gy / (res - 1)) * (ymax - ymin)
-            for gx in range(res):
-                wx = xmin + (gx / (res - 1)) * (xmax - xmin)
-                grid_pts.append([wx, wy])
+        res = 26
+        if lab["grid_cache"] is None:
+            xs = [p[0] for p in x_all]
+            ys = [p[1] for p in x_all]
+            xmin, xmax = min(xs) - 0.35, max(xs) + 0.35
+            ymin, ymax = min(ys) - 0.35, max(ys) + 0.35
+            grid_pts: list[list[float]] = []
+            for gy in range(res):
+                wy = ymax - (gy / (res - 1)) * (ymax - ymin)
+                for gx in range(res):
+                    wx = xmin + (gx / (res - 1)) * (xmax - xmin)
+                    grid_pts.append([wx, wy])
+            lab["grid_cache"] = ([xmin, xmax, ymin, ymax], Tensor(grid_pts))
+
+        bounds, grid_tensor = lab["grid_cache"]
 
         model.eval()
         with no_grad():
-            probs = model(Tensor(grid_pts)).softmax()
-            v_logits = model(Tensor(lab["x_va"]))
+            probs = model(grid_tensor).softmax()
+            v_logits = model(lab["bx_va"])
             val_loss = lab["loss_fn"](v_logits, lab["y_va"]).item()
             v_preds = v_logits.argmax(axis=1)
             val_acc = sum(1 for p, t in zip(v_preds, lab["y_va"]) if p == t) / max(
                 1, len(lab["y_va"])
             )
             if train_loss is None:
-                t_logits = model(Tensor(lab["x_tr"]))
+                t_logits = model(lab["bx_tr"])
                 train_loss = lab["loss_fn"](t_logits, lab["y_tr"]).item()
                 t_preds = t_logits.argmax(axis=1)
                 train_acc = sum(1 for p, t in zip(t_preds, lab["y_tr"]) if p == t) / max(
@@ -321,7 +332,7 @@ class GuiState:
             "grad_norm": round(grad_norm, 4),
             "grad_health": lab.get("grad_health", []),
             "params": model.num_parameters(),
-            "bounds": [xmin, xmax, ymin, ymax],
+            "bounds": bounds,
             "res": res,
             "grid_probs": [round(v, 3) for v in probs.data],
             "points": [[round(p[0], 3), round(p[1], 3), c] for p, c in zip(x_all, lab["y_all"])],
@@ -803,29 +814,107 @@ class GuiState:
         matches = [img for img, lbl in zip(imgs, labels) if lbl == pid]
         return matches[variant % len(matches)], f"Synthetic ({names[pid]} #{variant + 1})"
 
+    def _embed_with_engine(
+        self, imgs_chw: list[list[list[list[float]]]], engine: str
+    ) -> tuple[list[list[float]], dict[str, list[float]]]:
+        if engine == "tensorflow":
+            pipe, _ = self._ensure_face_tf()
+            embs = [pipe.embed_chw(img) for img in imgs_chw]
+            gallery = dict(pipe.gallery)
+            for name, c_img in self.custom_faces.items():
+                gallery[name] = pipe.embed_chw(c_img)
+            return embs, gallery
+        if engine == "cuda":
+            pipe, _ = self._ensure_face_cuda()
+            embs = [pipe.embed_chw(img) for img in imgs_chw]
+            gallery = dict(pipe.gallery)
+            for name, c_img in self.custom_faces.items():
+                gallery[name] = pipe.embed_chw(c_img)
+            return embs, gallery
+
+        s_model, s_stats = self._ensure_face_scratch()
+        s_model.eval()
+        all_imgs = imgs_chw + list(self.custom_faces.values())
+        with no_grad():
+            flat = s_model(Tensor(all_imgs)).data
+        dim = 16
+        embs = [flat[i * dim:(i + 1) * dim] for i in range(len(imgs_chw))]
+        gallery = dict(s_stats["gallery"])
+        offset = len(imgs_chw)
+        for idx, name in enumerate(self.custom_faces.keys()):
+            k = offset + idx
+            gallery[name] = flat[k * dim:(k + 1) * dim]
+        return embs, gallery
+
+    def face_enroll(self, name: str, b64: str) -> dict[str, Any]:
+        clean_name = name.strip() or "You"
+        raw = base64.b64decode(b64.split(",")[-1])
+        bbox = None
+        try:
+            from tensorflow_pipeline.face_recognition_tf import detect_face_bbox_opencv
+
+            bbox = detect_face_bbox_opencv(raw)
+        except ImportError:
+            pass
+        face_chw = preprocess_face_bytes(raw, size=24, box=bbox)
+        self.custom_faces[clean_name] = face_chw
+        return {
+            "enrolled": clean_name,
+            "detected_face_box": list(bbox) if bbox else None,
+            "total_custom_identities": len(self.custom_faces),
+            "img": face_chw,
+        }
+
+    def face_detect_live(self, b64: str, engine: str = "cuda") -> dict[str, Any]:
+        t0 = time.perf_counter()
+        raw = base64.b64decode(b64.split(",")[-1])
+        fw = fh = 0
+        boxes: list[tuple[int, int, int, int]] = []
+        try:
+            from tensorflow_pipeline.face_recognition_tf import detect_faces_with_dims_opencv
+
+            fw, fh, boxes = detect_faces_with_dims_opencv(raw)
+        except ImportError:
+            pass
+
+        if not boxes:
+            return {
+                "frame_w": fw,
+                "frame_h": fh,
+                "faces": [],
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            }
+
+        crops = [preprocess_face_bytes(raw, size=24, box=b) for b in boxes[:3]]
+        embs, gallery = self._embed_with_engine(crops, engine)
+        detected = []
+        for box, emb in zip(boxes[:3], embs):
+            best_name, best_emb = max(
+                gallery.items(), key=lambda kv: cosine_similarity(emb, kv[1])
+            )
+            sim = cosine_similarity(emb, best_emb)
+            detected.append(
+                {
+                    "box": list(box),
+                    "match": best_name,
+                    "sim": round(sim, 3),
+                    "known": sim >= 0.65,
+                }
+            )
+        return {
+            "frame_w": fw,
+            "frame_h": fh,
+            "faces": detected,
+            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+        }
+
     def face_verify(self, body: dict[str, Any]) -> dict[str, Any]:
         engine = body.get("engine", "scratch")
         img_a, src_a = self._resolve_face_input(body.get("a", {"id": 0, "variant": 0}))
         img_b, src_b = self._resolve_face_input(body.get("b", {"id": 0, "variant": 1}))
 
-        if engine == "tensorflow":
-            pipe, _ = self._ensure_face_tf()
-            emb_a = pipe.embed_chw(img_a)
-            emb_b = pipe.embed_chw(img_b)
-            gallery = pipe.gallery
-        elif engine == "cuda":
-            pipe, _ = self._ensure_face_cuda()
-            emb_a = pipe.embed_chw(img_a)
-            emb_b = pipe.embed_chw(img_b)
-            gallery = pipe.gallery
-        else:
-            s_model, s_stats = self._ensure_face_scratch()
-            s_model.eval()
-            with no_grad():
-                embs = s_model(Tensor([img_a, img_b]))
-            emb_a = embs.data[:16]
-            emb_b = embs.data[16:32]
-            gallery = s_stats["gallery"]
+        embs, gallery = self._embed_with_engine([img_a, img_b], engine)
+        emb_a, emb_b = embs[0], embs[1]
 
         sim = cosine_similarity(emb_a, emb_b)
         dist = math.sqrt(sum((x - y) ** 2 for x, y in zip(emb_a, emb_b)))
@@ -953,6 +1042,14 @@ def make_handler(state: GuiState):
                         self._send_json(state.face_train_both())
                     elif path == "/api/face/verify":
                         self._send_json(state.face_verify(body))
+                    elif path == "/api/face/enroll":
+                        self._send_json(
+                            state.face_enroll(str(body.get("name", "You")), body["b64"])
+                        )
+                    elif path == "/api/face/detect_live":
+                        self._send_json(
+                            state.face_detect_live(body["b64"], str(body.get("engine", "cuda")))
+                        )
                     else:
                         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             except (KeyError, ValueError, json.JSONDecodeError) as exc:
@@ -966,6 +1063,7 @@ def make_handler(state: GuiState):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Permissions-Policy", "camera=(self)")
             self.end_headers()
             self.wfile.write(data)
 

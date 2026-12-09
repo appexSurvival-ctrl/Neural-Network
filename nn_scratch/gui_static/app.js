@@ -32,6 +32,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
 
 // ================= TAB 1: BOUNDARY LAB =================
 let labRunning = false;
+let labInFlight = false;
 let labState = null;
 let labHistory = [];
 
@@ -213,11 +214,16 @@ async function resetLab() {
 }
 
 async function labLoop() {
-  if (!labRunning) return;
-  const snap = await apiPost("/api/lab/step", { epochs: 3 });
-  labHistory.push(snap);
-  renderLab(snap);
-  if (labRunning) setTimeout(labLoop, 45);
+  if (!labRunning || labInFlight) return;
+  labInFlight = true;
+  try {
+    const snap = await apiPost("/api/lab/step", { epochs: 3 });
+    labHistory.push(snap);
+    renderLab(snap);
+  } finally {
+    labInFlight = false;
+  }
+  if (labRunning) requestAnimationFrame(() => setTimeout(labLoop, 15));
 }
 
 document.getElementById("lab-toggle").addEventListener("click", () => {
@@ -724,6 +730,125 @@ function wireFaceUpload(inputId, setter) {
 
 wireFaceUpload("face-upload-a", (v) => { faceUploadA = v; });
 wireFaceUpload("face-upload-b", (v) => { faceUploadB = v; });
+
+// --- Live Browser Camera (getUserMedia + OpenCV Haar Overlay) ---
+let camStream = null;
+let camLiveDetect = false;
+let camInFlight = false;
+const camVideo = document.getElementById("cam-video");
+const camOverlay = document.getElementById("cam-overlay");
+const camCtx = camOverlay.getContext("2d");
+const camCapture = document.createElement("canvas");
+camCapture.width = 240;
+camCapture.height = 180;
+const camCapCtx = camCapture.getContext("2d");
+
+function grabCameraDataUrl() {
+  if (!camStream || camVideo.readyState < 2) return null;
+  camCapCtx.drawImage(camVideo, 0, 0, camCapture.width, camCapture.height);
+  return camCapture.toDataURL("image/jpeg", 0.72);
+}
+
+document.getElementById("cam-enable").addEventListener("click", async () => {
+  const st = document.getElementById("cam-status");
+  if (camStream) {
+    camStream.getTracks().forEach((t) => t.stop());
+    camStream = null;
+    camLiveDetect = false;
+    document.getElementById("cam-enable").textContent = "Enable Camera";
+    document.getElementById("cam-live").textContent = "Live Detect: OFF";
+    camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
+    st.textContent = "Camera stopped.";
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    st.textContent = "Camera API requires localhost or HTTPS in a modern browser.";
+    return;
+  }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+      audio: false,
+    });
+    camVideo.srcObject = camStream;
+    document.getElementById("cam-enable").textContent = "Stop Camera";
+    st.textContent = "Camera active! Click 'Live Detect' or 'Enroll Live Face'.";
+  } catch (err) {
+    st.textContent = `Camera permission error: ${err.message}`;
+  }
+});
+
+async function camDetectLoop() {
+  if (!camLiveDetect || !camStream || camInFlight) return;
+  const b64 = grabCameraDataUrl();
+  if (!b64) {
+    if (camLiveDetect) setTimeout(camDetectLoop, 120);
+    return;
+  }
+  camInFlight = true;
+  try {
+    const engine = document.getElementById("face-engine").value;
+    const res = await apiPost("/api/face/detect_live", { b64, engine });
+    camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
+    if (res.frame_w > 0 && res.frame_h > 0) {
+      const sx = camOverlay.width / res.frame_w;
+      const sy = camOverlay.height / res.frame_h;
+      res.faces.forEach((f) => {
+        const [bx, by, bw, bh] = f.box;
+        const rx = bx * sx, ry = by * sy, rw = bw * sx, rh = bh * sy;
+        const col = f.known ? "#10b981" : "#38bdf8";
+        camCtx.strokeStyle = col;
+        camCtx.lineWidth = 2.5;
+        camCtx.strokeRect(rx, ry, rw, rh);
+        const tag = `${f.match} (${(f.sim * 100).toFixed(0)}%)`;
+        camCtx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        camCtx.fillRect(rx, Math.max(0, ry - 20), Math.max(115, tag.length * 7.5), 18);
+        camCtx.fillStyle = col;
+        camCtx.font = "bold 12px sans-serif";
+        camCtx.fillText(tag, rx + 4, Math.max(13, ry - 6));
+      });
+    }
+    document.getElementById("cam-status").textContent =
+      `Faces: ${res.faces.length} | Latency: ${res.latency_ms} ms (${engine})`;
+  } catch (err) {
+    document.getElementById("cam-status").textContent = `Detect error: ${err.message}`;
+  } finally {
+    camInFlight = false;
+  }
+  if (camLiveDetect) setTimeout(camDetectLoop, 70);
+}
+
+document.getElementById("cam-live").addEventListener("click", () => {
+  if (!camStream) {
+    document.getElementById("cam-status").textContent = "Enable Camera first!";
+    return;
+  }
+  camLiveDetect = !camLiveDetect;
+  document.getElementById("cam-live").textContent = camLiveDetect ? "Live Detect: ON" : "Live Detect: OFF";
+  if (!camLiveDetect) camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
+  else camDetectLoop();
+});
+
+document.getElementById("cam-enroll").addEventListener("click", async () => {
+  const b64 = grabCameraDataUrl();
+  if (!b64) {
+    document.getElementById("cam-status").textContent = "Enable Camera before enrolling!";
+    return;
+  }
+  const name = document.getElementById("cam-enroll-name").value || "You";
+  const res = await apiPost("/api/face/enroll", { name, b64 });
+  document.getElementById("cam-status").textContent =
+    `Enrolled '${res.enrolled}' (${res.detected_face_box ? "OpenCV Face Crop" : "Center Crop"})!`;
+});
+
+document.getElementById("cam-snap-a").addEventListener("click", () => {
+  const b64 = grabCameraDataUrl();
+  if (b64) { faceUploadA = b64; verifyFaces(); }
+});
+document.getElementById("cam-snap-b").addEventListener("click", () => {
+  const b64 = grabCameraDataUrl();
+  if (b64) { faceUploadB = b64; verifyFaces(); }
+});
 
 document.getElementById("face-verify").addEventListener("click", verifyFaces);
 ["face-engine", "face-id-a", "face-id-b"].forEach((id) => {
