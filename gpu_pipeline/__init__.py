@@ -5,5 +5,13 @@ from .cuda_engine import (
     benchmark_cuda_vs_cpu,
     get_gpu_status,
 )
+from .facenet_vgg import FaceNetVGGFace2
+from .mnist_gpu import RealMnistCUDA
 
-__all__ = ["FacePipelineCUDA", "benchmark_cuda_vs_cpu", "get_gpu_status"]
+__all__ = [
+    "FaceNetVGGFace2",
+    "FacePipelineCUDA",
+    "RealMnistCUDA",
+    "benchmark_cuda_vs_cpu",
+    "get_gpu_status",
+]
