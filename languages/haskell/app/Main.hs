@@ -8,10 +8,10 @@ import TypeSafeNN
 type N2 = 'S ('S 'Z)
 type N4 = 'S ('S N2)
 
-vec2 :: Double -> Double -> Vec N2 Double
+vec2 :: a -> a -> Vec N2 a
 vec2 a b = VCons a (VCons b VNil)
 
-vec4 :: Double -> Double -> Double -> Double -> Vec N4 Double
+vec4 :: a -> a -> a -> a -> Vec N4 a
 vec4 a b c d = VCons a (VCons b (VCons c (VCons d VNil)))
 
 initNet :: Network N2 N2
