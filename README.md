@@ -1,67 +1,57 @@
-# Build Your Own Neural Network (Polyglot Edition)
+# GlassBox NN — Zero-Dependency Deep Learning Studio (Polyglot Edition)
 
-A complete, from-scratch neural network repository covering every language and architecture track from the **Build your own Neural Network** curriculum—anchored by an optimized pure-Python deep learning & autograd engine (`nn_scratch`) alongside standalone implementations in **C#**, **F#**, **Go**, **Haskell**, **JavaScript**, **Java**, and **Rust**.
+A complete, from-scratch neural network engine & interactive studio covering **Scalar/Tensor Autograd, MLPs, CNNs, LSTMs, Self-Attention Transformers, INT8 Quantization, Edge Code-Gen, and 7 Language Implementations**.
 
-## Curriculum Coverage
+## Startup-Ready Capabilities
+
+- **Autograd & Modern Layers**: Scalar `Value` (`__slots__` + iterative DFS) and `Tensor` (`map(mul)` GEMM + optional Rust `cdylib` FFI acceleration via [`nn_scratch/accel.py`](nn_scratch/accel.py)), `Linear`, `LayerNorm`, `Dropout`, `GELU`, `Conv2D`, `MaxPool2D`, `LSTM`, `Embedding`, `CausalSelfAttention`, and `MiniGPT`.
+- **6-Tab Interactive Studio** ([`app.py`](app.py)):
+  1. **Boundary Lab**: Live 2D Spirals/Moons/XOR training, click-to-add custom points, live Weight X-Ray, and **per-layer gradient health diagnostics** (vanishing/exploding alerts).
+  2. **Draw Digit OCR (`Python ↔ JS`)**: Draw `0–9` and watch Python `nn_scratch` and pure Browser JS run side-by-side inference on the exact exported JSON weights.
+  3. **CNN Filter X-Ray**: Distort traffic signs (`STOP`, `YIELD`, `SPEED_LIMIT`, `TURN_RIGHT`) and inspect all 6 real `14×14` `Conv2D + ReLU` feature maps.
+  4. **LSTM Music Studio & Benchmark**: Pick 4 seed notes, synthesize generated melodies via Web Audio API, and run the Scalar vs Tensor throughput race.
+  5. **Mini-Transformer (`MiniGPT`)**: Train an autoregressive Transformer on custom text and visualize the causal multi-head attention heatmaps.
+  6. **Custom CSV & Edge Export**: Upload/paste any CSV dataset, train & quantize to **INT8**, and compile standalone zero-dependency inference code in **Python**, **JavaScript**, **C#**, or **Rust**.
+- **Container & CI Ready**: [`Dockerfile`](Dockerfile), [`pyproject.toml`](pyproject.toml), and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+## Curriculum & Polyglot Implementations
 
 | Language | Track / Topic | Implementation |
 | --- | --- | --- |
-| **Python** | Scalar Autograd (*Zero to Hero*) | [`nn_scratch/scalar.py`](nn_scratch/scalar.py) |
-| **Python** | Tensor Autograd & PyTorch Internals (*SlowTorch*, *Build DL From Scratch*) | [`nn_scratch/tensor.py`](nn_scratch/tensor.py), [`nn_scratch/nn.py`](nn_scratch/nn.py), [`nn_scratch/optim.py`](nn_scratch/optim.py), [`nn_scratch/losses.py`](nn_scratch/losses.py) |
-| **Python** | Neural Network in 11 Lines | [`examples/minimal_11_lines.py`](examples/minimal_11_lines.py) |
-| **Python** | Optical Character Recognition (8×8 Digits) | [`examples/demo_digits.py`](examples/demo_digits.py) |
-| **Python** | Convolutional Neural Network (Traffic Signs) | [`nn_scratch/cnn.py`](nn_scratch/cnn.py), [`examples/demo_traffic_signs_cnn.py`](examples/demo_traffic_signs_cnn.py) |
-| **Python** | Music Generation with LSTM (+ WAV Synth) | [`nn_scratch/rnn.py`](nn_scratch/rnn.py), [`examples/demo_music_lstm.py`](examples/demo_music_lstm.py) |
-| **Python** | 2D Spiral Classification + Visualizations | [`examples/demo_spiral.py`](examples/demo_spiral.py), [`nn_scratch/viz.py`](nn_scratch/viz.py) |
+| **Python** | Scalar & Tensor Autograd, CNN, LSTM, MiniGPT, 11-Line, Studio GUI | [`nn_scratch/`](nn_scratch/), [`examples/`](examples/), [`app.py`](app.py) |
 | **C#** | Neural Network OCR (.NET 10) | [`languages/csharp/`](languages/csharp/) |
 | **F#** | Functional Neural Networks: Training & Evaluation (.NET 10) | [`languages/fsharp/`](languages/fsharp/) |
 | **JavaScript** | Perceptron & `Float64Array` MLP (*The Nature of Code*) | [`languages/javascript/`](languages/javascript/) |
 | **Java** | Matrix-based Neural Network (*The Nature of Code*) | [`languages/java/`](languages/java/) |
 | **Go** | Flat-slice MLP & Momentum SGD from Scratch | [`languages/go/`](languages/go/) |
 | **Haskell** | Type-Safe Neural Networks (`DataKinds` + `GADTs`) | [`languages/haskell/`](languages/haskell/) |
-| **Rust** | Deep Learning from First Principles (`AdamW` + MLP) | [`languages/rust/`](languages/rust/) |
+| **Rust** | Deep Learning from First Principles + C-ABI `cdylib` FFI | [`languages/rust/`](languages/rust/) |
 
 ## Running Locally
 
-### Launch Interactive Live GUI Demo (Recommended for Presentations)
+### Launch Interactive 6-Tab Studio
 ```powershell
 python app.py
+# Or via Docker:
+docker build -t glassbox-nn . && docker run -p 8765:8765 glassbox-nn
 ```
-Opens the 4-tab **GlassBox NN Playground** at `http://127.0.0.1:8765`:
-1. **Boundary Lab** — Live training on Spirals/Moons/XOR, click-to-add points, real-time Weight X-Ray
-2. **Draw Digit OCR** — Draw 0–9 with your mouse and compare Python vs Browser JS inference live
-3. **CNN Filter X-Ray** — Inspect `Conv2D` + `ReLU` feature maps on noisy/shifted traffic signs
-4. **LSTM Music Studio & Benchmark** — Pick seed notes, play generated melodies via Web Audio, and run the Scalar vs Tensor speed race
 
-### Python CLI Demos & Tests (Pure Python + Pillow)
+### Run Tests & Demos
 ```powershell
 python -m unittest discover -s tests -v
-python examples/benchmark.py
-python examples/minimal_11_lines.py
-python examples/demo_spiral.py
-python examples/demo_digits.py
+python examples/demo_transformer.py
 python examples/demo_traffic_signs_cnn.py
 python examples/demo_music_lstm.py
+python examples/demo_spiral.py
+python examples/demo_digits.py
+python examples/benchmark.py
 ```
 
-### C# & F# (.NET 10)
+### C#, F#, JavaScript & Java
 ```powershell
 dotnet run --project languages/csharp/NeuralNetworkOcr.csproj
 dotnet run --project languages/fsharp/NeuralNetworkFSharp.fsproj
-```
-
-### JavaScript (Node.js) & Java (JDK 17+)
-```powershell
 node --test languages/javascript/nn.test.js
 node languages/javascript/demo.js
-
-javac languages/java/Matrix.java languages/java/NeuralNetwork.java languages/java/Main.java
-java -cp languages/java Main
-```
-
-### Go, Haskell & Rust (when those toolchains are installed)
-```powershell
-cd languages/go && go test ./... && go run .
-cd languages/haskell && cabal run
-cd languages/rust && cargo test && cargo run
+javac languages/java/Matrix.java languages/java/NeuralNetwork.java languages/java/Main.java && java -cp languages/java Main
 ```

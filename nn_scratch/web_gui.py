@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import math
 from pathlib import Path
@@ -13,6 +15,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+from .accel import backend_status
 from .cnn import Conv2D, Flatten, MaxPool2D
 from .data import (
     StandardScaler,
@@ -22,12 +25,14 @@ from .data import (
     make_xor,
     train_val_split,
 )
+from .export import analyze_gradient_health, export_mlp_code, quantize_mlp_report
 from .losses import CrossEntropyLoss
 from .nn import MLP, Linear, Module, ReLU, ScalarMLP, Sequential
 from .optim import SGD, AdamW, CosineAnnealingLR, clip_grad_norm_
 from .rnn import LSTM
 from .scalar import Value
 from .tensor import Tensor, no_grad
+from .transformer import MiniGPT
 
 _STATIC_DIR = Path(__file__).resolve().parent / "gui_static"
 _SIGN_NAMES = ["STOP", "YIELD", "SPEED_LIMIT", "TURN_RIGHT"]
@@ -93,8 +98,50 @@ def _one_hot_seq(indices: list[int], vocab: int = 8) -> list[list[float]]:
     return [[1.0 if j == idx else 0.0 for j in range(vocab)] for idx in indices]
 
 
+def _parse_csv_dataset(csv_text: str) -> tuple[list[list[float]], list[int], list[str], list[str]]:
+    reader = csv.reader(io.StringIO(csv_text.strip()))
+    rows = [r for r in reader if r and any(c.strip() for c in r)]
+    if len(rows) < 6:
+        raise ValueError("CSV must contain a header and at least 5 data rows")
+
+    # Detect optional header row
+    first_is_header = False
+    for cell in rows[0][:-1]:
+        try:
+            float(cell)
+        except ValueError:
+            first_is_header = True
+            break
+
+    if first_is_header:
+        headers = [h.strip() for h in rows[0]]
+        data_rows = rows[1:]
+    else:
+        headers = [f"f{i}" for i in range(len(rows[0]) - 1)] + ["label"]
+        data_rows = rows
+
+    n_cols = len(data_rows[0])
+    if n_cols < 2:
+        raise ValueError("CSV needs at least 1 feature column and 1 label column")
+
+    x: list[list[float]] = []
+    raw_labels: list[str] = []
+    for r in data_rows:
+        if len(r) != n_cols:
+            raise ValueError("Ragged CSV row length")
+        x.append([float(c) for c in r[:-1]])
+        raw_labels.append(r[-1].strip())
+
+    class_names = sorted(set(raw_labels))
+    if len(class_names) < 2:
+        raise ValueError("Dataset must contain at least 2 distinct classes")
+    label_map = {name: idx for idx, name in enumerate(class_names)}
+    y = [label_map[lbl] for lbl in raw_labels]
+    return x, y, headers[:-1], class_names
+
+
 class GuiState:
-    """Thread-safe holder for live Playground, OCR, CNN, and LSTM models."""
+    """Thread-safe holder for Playground, OCR, CNN, LSTM, Transformer, and CSV models."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -103,6 +150,8 @@ class GuiState:
         self.ocr_samples: list[tuple[list[float], int]] = []
         self.cnn_model: Sequential | None = None
         self.lstm_model: _MusicLSTM | None = None
+        self.gpt: dict[str, Any] | None = None
+        self.csv_model: dict[str, Any] | None = None
         self.init_lab({})
 
     def init_lab(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -151,10 +200,12 @@ class GuiState:
             "y_va": y_va,
             "x_all": x_all,
             "y_all": y_raw,
+            "scaler": scaler,
             "model": model,
             "optimizer": optimizer,
             "loss_fn": CrossEntropyLoss(label_smoothing=0.02),
             "epoch": 0,
+            "grad_health": [],
         }
         return self._lab_snapshot(train_loss=None, train_acc=None, grad_norm=0.0)
 
@@ -184,6 +235,7 @@ class GuiState:
             logits = model(bx)
             loss = loss_fn(logits, y_tr)
             loss.backward()
+            lab["grad_health"] = analyze_gradient_health(model)
             grad_norm = clip_grad_norm_(model.parameters(), 5.0)
             opt.step()
             lab["epoch"] += 1
@@ -230,7 +282,6 @@ class GuiState:
                     1, len(lab["y_tr"])
                 )
 
-        # Compact topology weights preview (first 8 neurons per layer)
         layer_weights: list[dict[str, Any]] = []
         for layer in model.net:
             if isinstance(layer, Linear):
@@ -255,6 +306,7 @@ class GuiState:
             "train_acc": round(train_acc, 4),
             "val_acc": round(val_acc, 4),
             "grad_norm": round(grad_norm, 4),
+            "grad_health": lab.get("grad_health", []),
             "params": model.num_parameters(),
             "bounds": [xmin, xmax, ymin, ymax],
             "res": res,
@@ -357,7 +409,7 @@ class GuiState:
         img = _make_traffic_sign(cls, noise=noise, dx=dx, dy=dy, seed=42)
         with no_grad():
             x = Tensor([img])
-            conv_act = model.layers[1](model.layers[0](x))  # (1, 6, 14, 14)
+            conv_act = model.layers[1](model.layers[0](x))
             pooled = model.layers[2](conv_act)
             logits = model.layers[4](model.layers[3](pooled))
             probs = logits.softmax().data
@@ -375,8 +427,8 @@ class GuiState:
             "pred_name": _SIGN_NAMES[pred_idx],
             "names": _SIGN_NAMES,
             "probs": [round(p, 4) for p in probs],
-            "image_rgb": img,  # [3][16][16]
-            "feature_maps": fmaps,  # [6][196]
+            "image_rgb": img,
+            "feature_maps": fmaps,
         }
 
     def _ensure_lstm(self) -> _MusicLSTM:
@@ -418,6 +470,186 @@ class GuiState:
             "freqs": [_FREQS[i] for i in generated],
         }
 
+    def transformer_train(self, text: str, steps: int = 45) -> dict[str, Any]:
+        clean = text.strip()
+        if len(clean) < 6:
+            raise ValueError("Please provide at least 6 characters of training text")
+        clean = clean[:48]
+        chars = sorted(set(clean))
+        stoi = {c: i for i, c in enumerate(chars)}
+        itos = {i: c for i, c in enumerate(chars)}
+        ids = [stoi[c] for c in clean]
+        x_seq = [ids[:-1]]
+        y_seq = ids[1:]
+
+        block_size = max(16, len(clean))
+        model = MiniGPT(
+            vocab_size=len(chars),
+            block_size=block_size,
+            d_model=16,
+            num_heads=2,
+            num_layers=1,
+            seed=42,
+        )
+        n_steps = max(5, min(80, steps))
+        opt = AdamW(model.parameters(), lr=0.035, weight_decay=0.0)
+        sched = CosineAnnealingLR(opt, T_max=n_steps, eta_min=0.003)
+        loss_fn = CrossEntropyLoss()
+
+        losses: list[float] = []
+        for _ in range(n_steps):
+            opt.zero_grad()
+            logits = model(x_seq)
+            loss = loss_fn(logits.reshape(-1, len(chars)), y_seq)
+            loss.backward()
+            clip_grad_norm_(model.parameters(), 3.0)
+            opt.step()
+            sched.step()
+            losses.append(round(loss.item(), 4))
+
+        model.eval()
+        with no_grad():
+            final_logits = model(x_seq).reshape(-1, len(chars))
+            preds = final_logits.argmax(axis=1)
+        acc = sum(1 for p, t in zip(preds, y_seq) if p == t) / max(1, len(y_seq))
+
+        self.gpt = {
+            "model": model,
+            "stoi": stoi,
+            "itos": itos,
+            "text": clean,
+        }
+        return {
+            "vocab_size": len(chars),
+            "params": model.num_parameters(),
+            "final_loss": losses[-1],
+            "acc": round(acc, 4),
+            "losses": losses,
+            "tokens": list(clean[:-1]),
+            "attn_maps": model.attention_maps(),
+        }
+
+    def transformer_generate(self, prompt: str, max_new: int = 24) -> dict[str, Any]:
+        if self.gpt is None:
+            self.transformer_train("neural networks learn patterns! ", steps=25)
+        assert self.gpt is not None
+        model: MiniGPT = self.gpt["model"]
+        stoi: dict[str, int] = self.gpt["stoi"]
+        itos: dict[int, str] = self.gpt["itos"]
+
+        ctx_chars = [c for c in prompt if c in stoi]
+        if not ctx_chars:
+            ctx_chars = [self.gpt["text"][0]]
+        ids = [stoi[c] for c in ctx_chars]
+
+        model.eval()
+        with no_grad():
+            for _ in range(max(1, min(40, max_new))):
+                window = [ids[-model.block_size:]]
+                logits = model(window)
+                last_row = logits.reshape(-1, model.vocab_size)
+                next_id = last_row.argmax(axis=1)[-1]
+                ids.append(next_id)
+            model([ids[-min(len(ids), 14):]])
+            attn = model.attention_maps()
+
+        out_text = "".join(itos[i] for i in ids)
+        vis_tokens = [itos[i] for i in ids[-min(len(ids), 14):]]
+        return {
+            "generated": out_text,
+            "tokens": vis_tokens,
+            "attn_maps": attn,
+        }
+
+    def csv_train_and_export(
+        self, csv_text: str, hidden: int = 24, epochs: int = 45, lang: str = "python"
+    ) -> dict[str, Any]:
+        x_raw, y_raw, feat_names, class_names = _parse_csv_dataset(csv_text)
+        x_tr_raw, y_tr, x_va_raw, y_va = train_val_split(x_raw, y_raw, val_ratio=0.25, seed=42)
+        scaler = StandardScaler()
+        x_tr = scaler.fit_transform(x_tr_raw)
+        x_va = scaler.transform(x_va_raw)
+
+        model = MLP(
+            in_features=len(feat_names),
+            hidden_dims=[hidden, hidden],
+            out_features=len(class_names),
+            activation="gelu",
+            layer_norm=True,
+            seed=42,
+        )
+        opt = AdamW(model.parameters(), lr=0.03, weight_decay=1e-3)
+        sched = CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=1e-3)
+        loss_fn = CrossEntropyLoss(label_smoothing=0.02)
+
+        bx = Tensor(x_tr)
+        bv = Tensor(x_va)
+        for _ in range(max(10, min(120, epochs))):
+            model.train(True)
+            opt.zero_grad()
+            loss_fn(model(bx), y_tr).backward()
+            clip_grad_norm_(model.parameters(), 5.0)
+            opt.step()
+            sched.step()
+
+        model.eval()
+        with no_grad():
+            tr_preds = model(bx).argmax(axis=1)
+            va_logits = model(bv)
+            va_preds = va_logits.argmax(axis=1)
+            va_loss = loss_fn(va_logits, y_va).item()
+
+        tr_acc = sum(1 for p, t in zip(tr_preds, y_tr) if p == t) / max(1, len(y_tr))
+        va_acc = sum(1 for p, t in zip(va_preds, y_va) if p == t) / max(1, len(y_va))
+        self.csv_model = {
+            "model": model,
+            "scaler": scaler,
+            "features": feat_names,
+            "classes": class_names,
+        }
+        q_report = quantize_mlp_report(model)
+        code = export_mlp_code(model, lang, scaler_mean=scaler.mean, scaler_std=scaler.std)
+        return {
+            "samples": len(x_raw),
+            "features": feat_names,
+            "classes": class_names,
+            "train_acc": round(tr_acc, 4),
+            "val_acc": round(va_acc, 4),
+            "val_loss": round(va_loss, 4),
+            "quantization": {
+                "fp32_bytes": q_report["fp32_bytes"],
+                "int8_bytes": q_report["int8_bytes"],
+                "compression_ratio": q_report["compression_ratio"],
+                "max_weight_err": q_report["max_weight_err"],
+            },
+            "exported_code": code,
+        }
+
+    def export_active_model(self, source: str, lang: str) -> dict[str, Any]:
+        if source == "csv" and self.csv_model is not None:
+            model = self.csv_model["model"]
+            scaler = self.csv_model["scaler"]
+            mean, std = scaler.mean, scaler.std
+        elif source == "ocr":
+            model = self._ensure_ocr()
+            mean, std = None, None
+        else:
+            model = self.lab["model"]
+            scaler = self.lab["scaler"]
+            mean, std = scaler.mean, scaler.std
+
+        q_report = quantize_mlp_report(model)
+        code = export_mlp_code(model, lang, scaler_mean=mean, scaler_std=std)
+        return {
+            "quantization": {
+                "fp32_bytes": q_report["fp32_bytes"],
+                "int8_bytes": q_report["int8_bytes"],
+                "compression_ratio": q_report["compression_ratio"],
+                "max_weight_err": q_report["max_weight_err"],
+            },
+            "exported_code": code,
+        }
+
     def run_benchmark(self) -> dict[str, Any]:
         x, y = make_moons(n_samples=100, noise=0.1, seed=42)
         steps = 10
@@ -453,6 +685,7 @@ class GuiState:
             "scalar_sps": round(steps / max(t_scalar, 1e-6), 1),
             "tensor_sps": round(steps / max(t_tensor, 1e-6), 1),
             "speedup": round(t_scalar / max(t_tensor, 1e-6), 1),
+            "backend": backend_status(),
         }
 
 
@@ -519,6 +752,36 @@ def make_handler(state: GuiState):
                             state.lstm_generate(
                                 body.get("seed", [0, 2, 4, 7]),
                                 int(body.get("length", 16)),
+                            )
+                        )
+                    elif path == "/api/transformer/train":
+                        self._send_json(
+                            state.transformer_train(
+                                str(body.get("text", "")),
+                                int(body.get("steps", 25)),
+                            )
+                        )
+                    elif path == "/api/transformer/generate":
+                        self._send_json(
+                            state.transformer_generate(
+                                str(body.get("prompt", "")),
+                                int(body.get("max_new", 24)),
+                            )
+                        )
+                    elif path == "/api/csv/train":
+                        self._send_json(
+                            state.csv_train_and_export(
+                                str(body["csv"]),
+                                int(body.get("hidden", 24)),
+                                int(body.get("epochs", 45)),
+                                str(body.get("lang", "python")),
+                            )
+                        )
+                    elif path == "/api/export":
+                        self._send_json(
+                            state.export_active_model(
+                                str(body.get("source", "lab")),
+                                str(body.get("lang", "python")),
                             )
                         )
                     elif path == "/api/benchmark":

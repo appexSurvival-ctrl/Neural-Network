@@ -55,10 +55,37 @@ class TestWebGuiServer(unittest.TestCase):
         step_res = self._post("/api/lab/step", {"epochs": 4})
         self.assertEqual(step_res["epoch"], 4)
         self.assertEqual(len(step_res["grid_probs"]), 34 * 34 * 2)
+        self.assertGreater(len(step_res["grad_health"]), 0)
 
         before = len(step_res["points"])
         pt_res = self._post("/api/lab/point", {"x": 0.25, "y": -0.25, "label": 1})
         self.assertEqual(len(pt_res["points"]), before + 1)
+
+    def test_transformer_csv_and_export_endpoints(self) -> None:
+        tr = self._post(
+            "/api/transformer/train",
+            {"text": "abcabcabcabc ", "steps": 45},
+        )
+        self.assertGreaterEqual(tr["acc"], 0.7)
+        self.assertEqual(len(tr["attn_maps"]), 2)
+
+        gen = self._post("/api/transformer/generate", {"prompt": "abc", "max_new": 8})
+        self.assertGreaterEqual(len(gen["generated"]), 11)
+
+        csv_data = "\n".join([
+            "a,b,cls",
+            "0.1,0.2,low", "0.2,0.1,low", "0.15,0.25,low", "0.3,0.1,low",
+            "2.1,2.2,high", "2.3,2.0,high", "2.0,2.4,high", "2.2,2.1,high",
+        ])
+        csv_res = self._post(
+            "/api/csv/train", {"csv": csv_data, "hidden": 12, "epochs": 30, "lang": "javascript"}
+        )
+        self.assertEqual(csv_res["samples"], 8)
+        self.assertGreater(csv_res["quantization"]["compression_ratio"], 2.0)
+        self.assertIn("function predict", csv_res["exported_code"])
+
+        exp_res = self._post("/api/export", {"source": "lab", "lang": "python"})
+        self.assertIn("def predict", exp_res["exported_code"])
 
     def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
         weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))

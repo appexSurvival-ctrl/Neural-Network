@@ -7,6 +7,8 @@ import math
 from operator import add, mul, sub, truediv
 from typing import Iterable, Iterator, Sequence
 
+from .accel import matmul_dispatch
+
 _GRAD_ENABLED = True
 
 
@@ -133,15 +135,8 @@ def _accumulate_unbroadcast(
 
 
 def _matmul_raw(a: list[float], m: int, k: int, b: list[float], n: int) -> list[float]:
-    """Cache-friendly pure-Python GEMM using C-level map(mul, ...)."""
-    b_cols = [b[j::n] for j in range(n)]
-    out = [0.0] * (m * n)
-    for i in range(m):
-        a_row = a[i * k:(i + 1) * k]
-        base = i * n
-        for j in range(n):
-            out[base + j] = sum(map(mul, a_row, b_cols[j]))
-    return out
+    """Cache-friendly GEMM delegating to native FFI when present, else CPython map(mul)."""
+    return matmul_dispatch(a, m, k, b, n)
 
 
 def _transpose_2d_raw(data: list[float], rows: int, cols: int) -> list[float]:

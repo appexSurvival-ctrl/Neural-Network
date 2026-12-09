@@ -125,10 +125,17 @@ class Linear(Module):
         self.bias = Tensor.zeros((out_features,), requires_grad=True) if bias else None
 
     def forward(self, x: Tensor) -> Tensor:
-        out = x @ self.weight
+        if len(x.shape) == 2:
+            out = x @ self.weight
+            return out + self.bias if self.bias is not None else out
+        if len(x.shape) < 2 or x.shape[-1] != self.in_features:
+            raise ValueError(f"Expected shape (*, {self.in_features}), got {x.shape}")
+        leading = x.shape[:-1]
+        x2d = x.reshape(-1, self.in_features)
+        out = x2d @ self.weight
         if self.bias is not None:
             out = out + self.bias
-        return out
+        return out.reshape(*leading, self.out_features)
 
     def __repr__(self) -> str:
         return (
@@ -198,16 +205,19 @@ class LayerNorm(Module):
         self.beta = Tensor.zeros((normalized_shape,), requires_grad=True)
 
     def forward(self, x: Tensor) -> Tensor:
-        if len(x.shape) != 2 or x.shape[1] != self.normalized_shape:
+        if len(x.shape) < 2 or x.shape[-1] != self.normalized_shape:
             raise ValueError(
-                f"LayerNorm expects shape (B, {self.normalized_shape}), got {x.shape}"
+                f"LayerNorm expects shape (*, {self.normalized_shape}), got {x.shape}"
             )
-        mean = x.mean(axis=1, keepdims=True)
-        centered = x - mean
+        leading = x.shape[:-1]
+        x2d = x if len(x.shape) == 2 else x.reshape(-1, self.normalized_shape)
+        mean = x2d.mean(axis=1, keepdims=True)
+        centered = x2d - mean
         var = (centered * centered).mean(axis=1, keepdims=True)
         inv_std = (var + self.eps) ** -0.5
         normed = centered * inv_std
-        return normed * self.gamma + self.beta
+        out = normed * self.gamma + self.beta
+        return out if len(x.shape) == 2 else out.reshape(*leading, self.normalized_shape)
 
 
 class Sequential(Module):

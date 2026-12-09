@@ -1,3 +1,34 @@
+/// C-ABI matrix multiply `C[m, n] = A[m, k] @ B[k, n]` for Python/ctypes FFI acceleration.
+///
+/// # Safety
+/// Caller must ensure `a`, `b`, and `out` point to valid contiguous buffers of sizes
+/// `m * k`, `k * n`, and `m * n` respectively.
+#[no_mangle]
+pub unsafe extern "C" fn nn_matmul_f64(
+    a: *const f64,
+    m: usize,
+    k: usize,
+    b: *const f64,
+    n: usize,
+    out: *mut f64,
+) {
+    let a_sl = std::slice::from_raw_parts(a, m * k);
+    let b_sl = std::slice::from_raw_parts(b, k * n);
+    let out_sl = std::slice::from_raw_parts_mut(out, m * n);
+    out_sl.fill(0.0);
+    for i in 0..m {
+        let a_row = &a_sl[i * k..(i + 1) * k];
+        let c_row = &mut out_sl[i * n..(i + 1) * n];
+        for kk in 0..k {
+            let aik = a_row[kk];
+            let b_row = &b_sl[kk * n..(kk + 1) * n];
+            for j in 0..n {
+                c_row[j] += aik * b_row[j];
+            }
+        }
+    }
+}
+
 pub struct Linear {
     pub in_dim: usize,
     pub out_dim: usize,

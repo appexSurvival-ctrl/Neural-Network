@@ -12,7 +12,9 @@ async function apiPost(url, payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload || {}),
   });
-  return res.json();
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
 }
 
 // --- Navigation Tabs ---
@@ -61,7 +63,6 @@ function renderLab(snap) {
   document.getElementById("m-gn").textContent = snap.grad_norm.toFixed(2);
   document.getElementById("m-params").textContent = snap.params;
 
-  // Render smooth probability heatmap via offscreen upscaling
   const res = snap.res;
   const nc = snap.n_classes;
   const off = document.createElement("canvas");
@@ -106,6 +107,24 @@ function renderLab(snap) {
 
   drawLabChart();
   drawWeightXray(snap.layer_weights);
+  renderGradHealth(snap.grad_health || []);
+}
+
+function renderGradHealth(health) {
+  const box = document.getElementById("lab-health");
+  if (!health.length) {
+    box.innerHTML = '<div class="health-item"><span>Step model to inspect gradients</span></div>';
+    return;
+  }
+  box.innerHTML = health
+    .filter((h) => h.name.includes("weight"))
+    .map(
+      (h) => `<div class="health-item ${h.status}" title="${h.advice}">
+        <span>${h.name.replace("net.layers.", "L")}</span>
+        <strong>${h.status.toUpperCase()} (${h.norm.toFixed(3)})</strong>
+      </div>`
+    )
+    .join("");
 }
 
 function drawLabChart() {
@@ -151,7 +170,7 @@ function drawWeightXray(layers) {
   const nodePos = counts.map((n, li) => {
     const arr = [];
     for (let j = 0; j < n; j++) {
-      const y = 24 + ((j + 0.5) / n) * (c.height - 48);
+      const y = 20 + ((j + 0.5) / n) * (c.height - 40);
       arr.push([colX(li), y]);
     }
     return arr;
@@ -166,7 +185,8 @@ function drawWeightXray(layers) {
         ctx.beginPath();
         ctx.moveTo(nodePos[li][r][0], nodePos[li][r][1]);
         ctx.lineTo(nodePos[li + 1][k][0], nodePos[li + 1][k][1]);
-        ctx.strokeStyle = w >= 0 ? `rgba(56,189,248,${0.15 + 0.75 * mag})` : `rgba(244,63,94,${0.15 + 0.75 * mag})`;
+        ctx.strokeStyle =
+          w >= 0 ? `rgba(56,189,248,${0.15 + 0.75 * mag})` : `rgba(244,63,94,${0.15 + 0.75 * mag})`;
         ctx.lineWidth = 0.7 + 2.2 * mag;
         ctx.stroke();
       }
@@ -176,7 +196,7 @@ function drawWeightXray(layers) {
   nodePos.forEach((col) => {
     col.forEach(([nx, ny]) => {
       ctx.beginPath();
-      ctx.arc(nx, ny, 5, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 4.5, 0, Math.PI * 2);
       ctx.fillStyle = "#e2e8f0";
       ctx.fill();
     });
@@ -238,7 +258,11 @@ function erfApprox(x) {
   const sign = x >= 0 ? 1 : -1;
   const ax = Math.abs(x);
   const t = 1.0 / (1.0 + 0.3275911 * ax);
-  const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
+  const y =
+    1.0 -
+    (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) *
+      t) *
+      Math.exp(-ax * ax);
   return sign * y;
 }
 
@@ -285,8 +309,7 @@ async function runOcrPredict() {
   document.getElementById("ocr-js-pred").textContent = jsPred;
   document.getElementById("ocr-delta").textContent = `Max Δ: ${maxDiff.toExponential(2)}`;
 
-  const bars = document.getElementById("ocr-bars");
-  bars.innerHTML = pyRes.probs
+  document.getElementById("ocr-bars").innerHTML = pyRes.probs
     .map(
       (p, d) => `<div class="bar-row">
         <span>Digit ${d}</span>
@@ -347,7 +370,6 @@ async function refreshCnn() {
 
   const res = await apiPost("/api/cnn/inspect", { cls, noise, dx, dy });
 
-  // Draw 16x16 RGB input
   const c = document.getElementById("cnn-input");
   const ctx = c.getContext("2d");
   const off = document.createElement("canvas");
@@ -490,10 +512,124 @@ document.getElementById("bench-run").addEventListener("click", async () => {
   box.textContent = "Running ScalarMLP vs Tensor MLP benchmark...";
   const b = await apiPost("/api/benchmark", {});
   box.innerHTML = `
+    <div><strong>Active Backend:</strong> <code>${b.backend.backend}</code></div>
     <div><strong>ScalarMLP</strong> (<code>__slots__</code> + fused dot): ${b.scalar_sec}s (${b.scalar_sps} steps/s)</div>
-    <div><strong>Tensor MLP</strong> (<code>map(mul)</code> GEMM + fused CE): ${b.tensor_sec}s (${b.tensor_sps} steps/s)</div>
+    <div><strong>Tensor MLP</strong> (<code>map(mul)</code> / FFI GEMM): ${b.tensor_sec}s (${b.tensor_sps} steps/s)</div>
     <div style="color:#10b981;font-weight:700;margin-top:4px;">Speedup: ${b.speedup}× faster</div>
   `;
+});
+
+// ================= TAB 5: MINI-TRANSFORMER & ATTENTION X-RAY =================
+function drawAttentionHeatmap(canvasId, mat, tokens) {
+  const c = document.getElementById(canvasId);
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!mat || !mat.length) return;
+
+  const n = Math.min(mat.length, 14);
+  const pad = 24;
+  const size = c.width - pad - 8;
+  const cell = size / n;
+
+  for (let i = 0; i < n; i++) {
+    const tok = tokens[i] === " " ? "␣" : tokens[i];
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "11px monospace";
+    ctx.fillText(tok, 6, pad + i * cell + cell * 0.65);
+    ctx.fillText(tok, pad + i * cell + cell * 0.35, 16);
+
+    for (let j = 0; j < n; j++) {
+      const v = mat[i][j] || 0;
+      if (j > i) {
+        ctx.fillStyle = "#0b1120";
+      } else {
+        ctx.fillStyle = `rgba(56, 189, 248, ${Math.min(1, 0.08 + v * 1.15)})`;
+      }
+      ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
+    }
+  }
+}
+
+document.getElementById("gpt-train").addEventListener("click", async () => {
+  const text = document.getElementById("gpt-corpus").value;
+  const stats = document.getElementById("gpt-stats");
+  stats.textContent = "Training MiniGPT...";
+  try {
+    const res = await apiPost("/api/transformer/train", { text, steps: 45 });
+    stats.innerHTML = `Vocab: <strong>${res.vocab_size}</strong> &bull; Params: <strong>${res.params}</strong> &bull; Loss: <strong>${res.final_loss}</strong> &bull; Next-Token Acc: <strong style="color:#10b981">${(res.acc * 100).toFixed(1)}%</strong>`;
+    if (res.attn_maps.length >= 2) {
+      drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
+      drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
+    }
+  } catch (err) {
+    stats.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById("gpt-gen").addEventListener("click", async () => {
+  const prompt = document.getElementById("gpt-prompt").value;
+  const res = await apiPost("/api/transformer/generate", { prompt, max_new: 24 });
+  document.getElementById("gpt-out").textContent = res.generated;
+  if (res.attn_maps.length >= 2) {
+    drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
+    drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
+  }
+});
+
+// ================= TAB 6: CUSTOM CSV & EDGE EXPORT =================
+const SAMPLE_CSV = [
+  "sepal_len,sepal_wid,petal_len,species",
+  "5.1,3.5,1.4,setosa", "4.9,3.0,1.4,setosa", "5.4,3.9,1.7,setosa", "4.6,3.4,1.4,setosa",
+  "5.0,3.6,1.4,setosa", "4.8,3.1,1.6,setosa", "5.2,3.5,1.5,setosa", "4.7,3.2,1.3,setosa",
+  "7.0,3.2,4.7,versicolor", "6.4,3.2,4.5,versicolor", "6.9,3.1,4.9,versicolor", "5.5,2.3,4.0,versicolor",
+  "6.5,2.8,4.6,versicolor", "5.7,2.8,4.5,versicolor", "6.3,3.3,4.7,versicolor", "5.8,2.7,4.1,versicolor",
+  "6.3,3.3,6.0,virginica", "5.8,2.7,5.1,virginica", "7.1,3.0,5.9,virginica", "6.5,3.0,5.8,virginica",
+  "7.6,3.0,6.6,virginica", "6.7,2.5,5.8,virginica", "7.2,3.6,6.1,virginica", "6.4,2.8,5.6,virginica",
+].join("\n");
+
+document.getElementById("csv-sample").addEventListener("click", () => {
+  document.getElementById("csv-text").value = SAMPLE_CSV;
+});
+document.getElementById("csv-file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => { document.getElementById("csv-text").value = reader.result; };
+  reader.readAsText(file);
+});
+
+function renderQuantExport(data) {
+  const q = data.quantization;
+  document.getElementById("exp-ratio").textContent = `INT8: ${q.compression_ratio}× (${q.fp32_bytes}B → ${q.int8_bytes}B)`;
+  document.getElementById("exp-code").textContent = data.exported_code;
+}
+
+document.getElementById("csv-train").addEventListener("click", async () => {
+  const csv = document.getElementById("csv-text").value;
+  const lang = document.getElementById("exp-lang").value;
+  const box = document.getElementById("csv-metrics");
+  try {
+    const res = await apiPost("/api/csv/train", { csv, hidden: 24, epochs: 45, lang });
+    box.innerHTML = `Samples: <strong>${res.samples}</strong> &bull; Features: <code>${res.features.join(", ")}</code> &bull; Classes: <code>${res.classes.join(", ")}</code><br/>Train Acc: <strong>${(res.train_acc * 100).toFixed(1)}%</strong> &bull; Val Acc: <strong style="color:#10b981">${(res.val_acc * 100).toFixed(1)}%</strong>`;
+    document.getElementById("exp-source").value = "csv";
+    renderQuantExport(res);
+  } catch (err) {
+    box.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById("exp-btn").addEventListener("click", async () => {
+  const source = document.getElementById("exp-source").value;
+  const lang = document.getElementById("exp-lang").value;
+  const res = await apiPost("/api/export", { source, lang });
+  renderQuantExport(res);
+});
+
+document.getElementById("exp-copy").addEventListener("click", async () => {
+  const text = document.getElementById("exp-code").textContent;
+  await navigator.clipboard.writeText(text);
+  document.getElementById("exp-copy").textContent = "Copied!";
+  setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy Code"; }, 1200);
 });
 
 // Boot Tab 1 on load

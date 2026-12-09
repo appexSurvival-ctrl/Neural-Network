@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GlassBox NN — Zero-Dependency Neural Network Playground</title>
+  <title>GlassBox NN — Zero-Dependency Deep Learning Studio</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -11,15 +11,17 @@
     <div class="brand">
       <span class="dot"></span>
       <div>
-        <h1>GlassBox NN</h1>
-        <p>Zero-ML-Dependency Autograd, CNN &amp; LSTM Engine Across 7 Languages</p>
+        <h1>GlassBox NN Studio</h1>
+        <p>Zero-Dependency Autograd, CNN, LSTM, Transformer &amp; Edge Compiler Across 7 Languages</p>
       </div>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="lab">1. Boundary Lab</button>
       <button class="tab" data-tab="ocr">2. Draw OCR (Py ↔ JS)</button>
-      <button class="tab" data-tab="cnn">3. CNN Filter X-Ray</button>
-      <button class="tab" data-tab="lstm">4. LSTM Music &amp; Bench</button>
+      <button class="tab" data-tab="cnn">3. CNN X-Ray</button>
+      <button class="tab" data-tab="lstm">4. LSTM &amp; Bench</button>
+      <button class="tab" data-tab="gpt">5. Mini-Transformer</button>
+      <button class="tab" data-tab="csv">6. CSV &amp; Edge Export</button>
     </nav>
   </header>
 
@@ -86,9 +88,11 @@
 
       <aside class="card side-charts">
         <h3>Loss &amp; Accuracy</h3>
-        <canvas id="lab-chart" width="320" height="190"></canvas>
+        <canvas id="lab-chart" width="320" height="165"></canvas>
         <h3>Live Weight X-Ray</h3>
-        <canvas id="lab-xray" width="320" height="220"></canvas>
+        <canvas id="lab-xray" width="320" height="175"></canvas>
+        <h3>Layer Gradient Health</h3>
+        <div id="lab-health" class="health-list"></div>
       </aside>
     </section>
 
@@ -184,21 +188,109 @@
       </div>
 
       <div class="card">
-        <h2>Optimization Race &amp; Polyglot Track</h2>
-        <p class="muted">Benchmark Scalar Autograd (<code>__slots__</code> + fused dot) vs Batched Tensor (<code>map(mul)</code> GEMM).</p>
+        <h2>Optimization Race &amp; Backend Status</h2>
+        <p class="muted">Benchmark Scalar Autograd (<code>__slots__</code> + fused dot) vs Batched Tensor (<code>map(mul)</code> / FFI GEMM).</p>
         <button id="bench-run" class="primary">Run Live Benchmark</button>
         <div id="bench-results" class="bench-box">
           Click "Run Live Benchmark" to measure real throughput on this machine.
         </div>
         <h3>Polyglot Implementations</h3>
         <div class="poly-grid">
-          <div class="poly-pill"><strong>Python</strong><span>Autograd, CNN, LSTM, 11-Line</span></div>
+          <div class="poly-pill"><strong>Python</strong><span>Autograd, CNN, LSTM, MiniGPT</span></div>
           <div class="poly-pill"><strong>C# (.NET 10)</strong><span>8×8 OCR (98.75% Val Acc)</span></div>
           <div class="poly-pill"><strong>F# (.NET 10)</strong><span>Functional Moons (98.33%)</span></div>
           <div class="poly-pill"><strong>JavaScript</strong><span>Perceptron + Float64 MLP</span></div>
           <div class="poly-pill"><strong>Java (JDK 17)</strong><span>Nature of Code Matrix MLP</span></div>
-          <div class="poly-pill"><strong>Go / Haskell / Rust</strong><span>Flat Slice / GADTs / AdamW</span></div>
+          <div class="poly-pill"><strong>Go / Haskell / Rust</strong><span>Flat Slice / GADTs / FFI cdylib</span></div>
         </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: MINI-TRANSFORMER & SELF-ATTENTION X-RAY -->
+    <section id="tab-gpt" class="panel-grid two-col">
+      <div class="card">
+        <h2>MiniGPT Autoregressive Transformer</h2>
+        <p class="muted">Train a multi-head causal self-attention Transformer (<code>Embedding</code> + <code>LayerNorm</code> + <code>GELU</code> + Residual skips) in pure Python.</p>
+        <label class="stack-label">Training Text Corpus (up to 48 chars)
+          <textarea id="gpt-corpus" rows="3">neural networks learn patterns and attention! </textarea>
+        </label>
+        <div class="btn-row">
+          <button id="gpt-train" class="primary">Train Transformer (45 steps)</button>
+        </div>
+        <div id="gpt-stats" class="bench-box">Click "Train Transformer" to fit the model.</div>
+        <label class="stack-label">Prompt
+          <input id="gpt-prompt" type="text" value="neural" />
+        </label>
+        <div class="btn-row">
+          <button id="gpt-gen">Autocomplete Next Tokens</button>
+        </div>
+        <div id="gpt-out" class="bench-box mono">—</div>
+      </div>
+
+      <div class="card">
+        <h2>Causal Self-Attention Heatmap (Head 1 &amp; Head 2)</h2>
+        <p class="muted">Each row shows how strongly a token attends to preceding tokens (future tokens are causally masked).</p>
+        <div class="attn-wrap">
+          <div>
+            <h3>Head 1</h3>
+            <canvas id="gpt-attn-0" width="280" height="280"></canvas>
+          </div>
+          <div>
+            <h3>Head 2</h3>
+            <canvas id="gpt-attn-1" width="280" height="280"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: CUSTOM CSV STUDIO & EDGE EXPORT -->
+    <section id="tab-csv" class="panel-grid two-col">
+      <div class="card">
+        <h2>Custom CSV Dataset Trainer</h2>
+        <p class="muted">Upload a <code>.csv</code> file or paste tabular numeric features + target class column. Automatically standardizes, splits, trains, and quantizes.</p>
+        <div class="btn-row">
+          <input id="csv-file" type="file" accept=".csv,text/csv" />
+          <button id="csv-sample">Load Iris-Style Sample</button>
+        </div>
+        <label class="stack-label">CSV Data
+          <textarea id="csv-text" rows="8" placeholder="f1,f2,f3,label"></textarea>
+        </label>
+        <div class="btn-row">
+          <button id="csv-train" class="primary">Train &amp; Quantize CSV Model</button>
+        </div>
+        <div id="csv-metrics" class="bench-box">Load or paste a CSV dataset and click Train.</div>
+      </div>
+
+      <div class="card">
+        <div class="split-head">
+          <div>
+            <h2>Edge Compiler &amp; INT8 Quantizer</h2>
+            <p class="muted">Export standalone zero-dependency inference code with weights baked in.</p>
+          </div>
+          <div class="badge" id="exp-ratio">INT8: —</div>
+        </div>
+        <div class="controls-inline" style="margin-top:10px;">
+          <label>Source Model
+            <select id="exp-source">
+              <option value="lab">Tab 1: Boundary Lab MLP</option>
+              <option value="ocr">Tab 2: Digit OCR MLP</option>
+              <option value="csv">Tab 6: Custom CSV MLP</option>
+            </select>
+          </label>
+          <label>Target Language
+            <select id="exp-lang">
+              <option value="python">Python (Standalone)</option>
+              <option value="javascript">JavaScript (Browser/Node)</option>
+              <option value="csharp">C# Weights Array</option>
+              <option value="rust">Rust Const Weights</option>
+            </select>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button id="exp-btn" class="primary">Compile &amp; Quantize</button>
+          <button id="exp-copy">Copy Code</button>
+        </div>
+        <pre id="exp-code" class="code-box">// Click "Compile &amp; Quantize" to generate standalone inference code...</pre>
       </div>
     </section>
   </main>

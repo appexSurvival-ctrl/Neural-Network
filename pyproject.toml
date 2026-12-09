@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nn-scratch"
-version = "0.1.0"
-description = "From-scratch optimized neural network and autograd engine in pure Python"
+version = "0.2.0"
+description = "Zero-dependency pure-Python autograd, CNN, LSTM, and Transformer engine + 7-language implementations"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -13,6 +13,15 @@ dependencies = []
 [project.optional-dependencies]
 viz = ["pillow>=10.0"]
 
+[project.scripts]
+glassbox-nn = "app:main"
+
+[tool.setuptools.packages.find]
+include = ["nn_scratch*"]
+
+[tool.setuptools.package-data]
+nn_scratch = ["gui_static/*"]
+
 [tool.flake8]
 max-line-length = 100
-exclude = [".git", "__pycache__", "build", "dist", "outputs"]
+exclude = [".git", "__pycache__", "build", "dist", "outputs", "languages"]
