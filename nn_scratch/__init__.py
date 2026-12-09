@@ -18,7 +18,20 @@ from .export import (
     quantize_int8,
     quantize_mlp_report,
 )
-from .losses import BCEWithLogitsLoss, CrossEntropyLoss, MSELoss
+from .face import (
+    FaceEncoderScratch,
+    cosine_similarity,
+    make_synthetic_faces,
+    preprocess_face_bytes,
+    train_face_encoder_scratch,
+)
+from .losses import (
+    BCEWithLogitsLoss,
+    CosineContrastiveLoss,
+    CrossEntropyLoss,
+    MSELoss,
+    TripletMarginLoss,
+)
 from .nn import (
     GELU,
     MLP,
@@ -79,6 +92,13 @@ __all__ = [
     "MSELoss",
     "BCEWithLogitsLoss",
     "CrossEntropyLoss",
+    "CosineContrastiveLoss",
+    "TripletMarginLoss",
+    "FaceEncoderScratch",
+    "cosine_similarity",
+    "make_synthetic_faces",
+    "preprocess_face_bytes",
+    "train_face_encoder_scratch",
     "SGD",
     "AdamW",
     "CosineAnnealingLR",

@@ -26,6 +26,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
     if (btn.dataset.tab === "ocr" && !ocrWeights) initOcr();
     if (btn.dataset.tab === "cnn" && !cnnLoaded) refreshCnn();
+    if (btn.dataset.tab === "face" && !faceLoaded) verifyFaces();
   });
 });
 
@@ -630,6 +631,117 @@ document.getElementById("exp-copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText(text);
   document.getElementById("exp-copy").textContent = "Copied!";
   setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy Code"; }, 1200);
+});
+
+// ================= TAB 7: FACE RECOGNITION (SCRATCH + TENSORFLOW) =================
+let faceLoaded = false;
+let faceUploadA = null;
+let faceUploadB = null;
+
+function drawRgb24(canvasId, rgb) {
+  const c = document.getElementById(canvasId);
+  const ctx = c.getContext("2d");
+  const off = document.createElement("canvas");
+  off.width = 24;
+  off.height = 24;
+  const octx = off.getContext("2d");
+  const img = octx.createImageData(24, 24);
+  for (let y = 0; y < 24; y++) {
+    for (let x = 0; x < 24; x++) {
+      const idx = (y * 24 + x) * 4;
+      img.data[idx] = Math.round(rgb[0][y][x] * 255);
+      img.data[idx + 1] = Math.round(rgb[1][y][x] * 255);
+      img.data[idx + 2] = Math.round(rgb[2][y][x] * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, c.width, c.height);
+}
+
+function drawEmbComparison(ea, eb) {
+  const c = document.getElementById("face-emb-chart");
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  const mid = c.height / 2;
+  ctx.strokeStyle = "#25334d";
+  ctx.beginPath();
+  ctx.moveTo(0, mid);
+  ctx.lineTo(c.width, mid);
+  ctx.stroke();
+
+  const bw = c.width / ea.length;
+  for (let i = 0; i < ea.length; i++) {
+    const x = i * bw + 3;
+    const w = (bw - 8) / 2;
+    const ha = ea[i] * (mid - 8);
+    const hb = eb[i] * (mid - 8);
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillRect(x, ha >= 0 ? mid - ha : mid, w, Math.abs(ha));
+    ctx.fillStyle = "#f43f5e";
+    ctx.fillRect(x + w + 1, hb >= 0 ? mid - hb : mid, w, Math.abs(hb));
+  }
+}
+
+async function verifyFaces() {
+  faceLoaded = true;
+  const engine = document.getElementById("face-engine").value;
+  const specA = faceUploadA ? { b64: faceUploadA } : { id: Number(document.getElementById("face-id-a").value), variant: 0 };
+  const specB = faceUploadB ? { b64: faceUploadB } : { id: Number(document.getElementById("face-id-b").value), variant: 2 };
+  const res = await apiPost("/api/face/verify", { engine, a: specA, b: specB });
+
+  drawRgb24("face-canvas-a", res.img_a);
+  drawRgb24("face-canvas-b", res.img_b);
+  document.getElementById("face-src-a").textContent = res.src_a;
+  document.getElementById("face-src-b").textContent = res.src_b;
+  document.getElementById("face-sim").textContent = res.similarity.toFixed(3);
+  document.getElementById("face-dist").textContent = res.distance.toFixed(3);
+
+  const verdict = document.getElementById("face-verdict");
+  verdict.textContent = res.same_person ? "SAME PERSON" : "DIFFERENT PERSON";
+  verdict.style.borderColor = res.same_person ? "#10b981" : "#f43f5e";
+  verdict.style.color = res.same_person ? "#10b981" : "#f43f5e";
+  document.getElementById("face-matches").innerHTML =
+    `Gallery Match A: <strong>${res.match_a.name}</strong> (${res.match_a.sim}) &bull; ` +
+    `Gallery Match B: <strong>${res.match_b.name}</strong> (${res.match_b.sim})`;
+  drawEmbComparison(res.emb_a, res.emb_b);
+}
+
+function wireFaceUpload(inputId, setter) {
+  document.getElementById(inputId).addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { setter(reader.result); verifyFaces(); };
+    reader.readAsDataURL(file);
+  });
+}
+
+wireFaceUpload("face-upload-a", (v) => { faceUploadA = v; });
+wireFaceUpload("face-upload-b", (v) => { faceUploadB = v; });
+
+document.getElementById("face-verify").addEventListener("click", verifyFaces);
+["face-engine", "face-id-a", "face-id-b"].forEach((id) => {
+  document.getElementById(id).addEventListener("change", verifyFaces);
+});
+document.getElementById("face-clear-uploads").addEventListener("click", () => {
+  faceUploadA = null;
+  faceUploadB = null;
+  document.getElementById("face-upload-a").value = "";
+  document.getElementById("face-upload-b").value = "";
+  verifyFaces();
+});
+
+document.getElementById("face-train-both").addEventListener("click", async () => {
+  const box = document.getElementById("face-bench");
+  box.textContent = "Training nn_scratch Siamese CNN and TensorFlow 2 Keras encoder...";
+  const res = await apiPost("/api/face/train", {});
+  box.innerHTML =
+    `<div><strong>nn_scratch</strong> (${res.scratch.params} params, ${res.scratch.sec}s): ` +
+    `same_sim=${res.scratch.mean_same_sim} vs diff_sim=${res.scratch.mean_diff_sim}</div>` +
+    `<div><strong>TensorFlow ${res.tensorflow.version}</strong> (${res.tensorflow.params} params, ${res.tensorflow.sec}s): ` +
+    `same_sim=${res.tensorflow.mean_same_sim} vs diff_sim=${res.tensorflow.mean_diff_sim}</div>`;
 });
 
 // Boot Tab 1 on load

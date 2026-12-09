@@ -565,10 +565,11 @@ class Tensor:
             _op=f"sum(axis={axis})",
         )
         if req:
+            kept_shape = (1, cols) if axis == 0 else (rows, 1)
 
             def _backward() -> None:
                 if self.requires_grad and out.grad is not None:
-                    expanded = _expand_to_shape(out.grad, out_shape, self.shape)
+                    expanded = _expand_to_shape(out.grad, kept_shape, self.shape)
                     g = self._ensure_grad()
                     for i in range(len(g)):
                         g[i] += expanded[i]
@@ -764,6 +765,53 @@ class Tensor:
                     lg = lsm._ensure_grad()
                     for i, (sv, gv) in enumerate(zip(out_data, out.grad)):
                         lg[i] += sv * gv
+
+            out._backward = _backward
+        return out
+
+    def l2_normalize(self, eps: float = 1e-8) -> Tensor:
+        """L2-normalize vectors along the last axis for 1D (D,) or 2D (B, D) tensors."""
+        if len(self.shape) == 1:
+            rows, cols = 1, self.shape[0]
+        elif len(self.shape) == 2:
+            rows, cols = self.shape
+        else:
+            raise ValueError(f"l2_normalize expects 1D or 2D tensor, got {self.shape}")
+
+        out_data = [0.0] * (rows * cols)
+        inv_norms = [0.0] * rows
+        for r in range(rows):
+            start = r * cols
+            row = self.data[start:start + cols]
+            norm = math.sqrt(sum(v * v for v in row) + eps)
+            inv_n = 1.0 / norm
+            inv_norms[r] = inv_n
+            for c in range(cols):
+                out_data[start + c] = row[c] * inv_n
+
+        req = self.requires_grad and _GRAD_ENABLED
+        out = Tensor._from_raw(
+            out_data,
+            self.shape,
+            requires_grad=req,
+            _children=(self,),
+            _op="l2_norm",
+        )
+        if req:
+
+            def _backward() -> None:
+                if self.requires_grad and out.grad is not None:
+                    gx = self._ensure_grad()
+                    og = out.grad
+                    for r in range(rows):
+                        start = r * cols
+                        inv_n = inv_norms[r]
+                        dot_gy = sum(
+                            og[start + c] * out_data[start + c] for c in range(cols)
+                        )
+                        for c in range(cols):
+                            idx = start + c
+                            gx[idx] += inv_n * (og[idx] - out_data[idx] * dot_gy)
 
             out._backward = _backward
         return out

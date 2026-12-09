@@ -120,3 +120,34 @@ class CrossEntropyLoss:
 
             out._backward = _backward
         return out
+
+
+class CosineContrastiveLoss:
+    """Metric learning loss pulling same-identity embeddings together and pushing others apart."""
+
+    def __init__(self, margin: float = 0.2) -> None:
+        self.margin = margin
+
+    def __call__(self, emb_a: Tensor, emb_b: Tensor, same_identity: Sequence[int]) -> Tensor:
+        a = emb_a.l2_normalize()
+        b = emb_b.l2_normalize()
+        sims = (a * b).sum(axis=1)  # (B,)
+        pos_mask = Tensor([1.0 if s else 0.0 for s in same_identity])
+        neg_mask = Tensor([0.0 if s else 1.0 for s in same_identity])
+
+        pos_loss = ((1.0 - sims) ** 2) * pos_mask
+        neg_hinge = (sims - self.margin).relu()
+        neg_loss = (neg_hinge * neg_hinge) * neg_mask
+        return (pos_loss + neg_loss).mean()
+
+
+class TripletMarginLoss:
+    """Triplet loss enforcing d(anchor, positive) + margin < d(anchor, negative)."""
+
+    def __init__(self, margin: float = 0.25) -> None:
+        self.margin = margin
+
+    def __call__(self, anchor: Tensor, positive: Tensor, negative: Tensor) -> Tensor:
+        d_pos = ((anchor - positive) ** 2).sum(axis=1)
+        d_neg = ((anchor - negative) ** 2).sum(axis=1)
+        return (d_pos - d_neg + self.margin).relu().mean()

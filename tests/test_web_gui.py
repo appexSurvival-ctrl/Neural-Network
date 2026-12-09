@@ -87,6 +87,26 @@ class TestWebGuiServer(unittest.TestCase):
         exp_res = self._post("/api/export", {"source": "lab", "lang": "python"})
         self.assertIn("def predict", exp_res["exported_code"])
 
+    def test_face_verify_and_train_endpoints(self) -> None:
+        same_res = self._post(
+            "/api/face/verify",
+            {"engine": "scratch", "a": {"id": 0, "variant": 0}, "b": {"id": 0, "variant": 1}},
+        )
+        self.assertTrue(same_res["same_person"])
+        self.assertEqual(len(same_res["emb_a"]), 16)
+
+        diff_res = self._post(
+            "/api/face/verify",
+            {"engine": "scratch", "a": {"id": 0, "variant": 0}, "b": {"id": 2, "variant": 0}},
+        )
+        self.assertGreater(same_res["similarity"], diff_res["similarity"])
+
+        tf_res = self._post("/api/face/train", {})
+        self.assertGreater(
+            tf_res["tensorflow"]["mean_same_sim"],
+            tf_res["tensorflow"]["mean_diff_sim"],
+        )
+
     def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
         weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))
         self.assertEqual(len(weights["layers"]), 3)

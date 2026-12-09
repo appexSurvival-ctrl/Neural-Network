@@ -5,20 +5,21 @@ A complete, from-scratch neural network engine & interactive studio covering **S
 ## Startup-Ready Capabilities
 
 - **Autograd & Modern Layers**: Scalar `Value` (`__slots__` + iterative DFS) and `Tensor` (`map(mul)` GEMM + optional Rust `cdylib` FFI acceleration via [`nn_scratch/accel.py`](nn_scratch/accel.py)), `Linear`, `LayerNorm`, `Dropout`, `GELU`, `Conv2D`, `MaxPool2D`, `LSTM`, `Embedding`, `CausalSelfAttention`, and `MiniGPT`.
-- **6-Tab Interactive Studio** ([`app.py`](app.py)):
+- **7-Tab Interactive Studio** ([`app.py`](app.py)):
   1. **Boundary Lab**: Live 2D Spirals/Moons/XOR training, click-to-add custom points, live Weight X-Ray, and **per-layer gradient health diagnostics** (vanishing/exploding alerts).
   2. **Draw Digit OCR (`Python ↔ JS`)**: Draw `0–9` and watch Python `nn_scratch` and pure Browser JS run side-by-side inference on the exact exported JSON weights.
   3. **CNN Filter X-Ray**: Distort traffic signs (`STOP`, `YIELD`, `SPEED_LIMIT`, `TURN_RIGHT`) and inspect all 6 real `14×14` `Conv2D + ReLU` feature maps.
   4. **LSTM Music Studio & Benchmark**: Pick 4 seed notes, synthesize generated melodies via Web Audio API, and run the Scalar vs Tensor throughput race.
   5. **Mini-Transformer (`MiniGPT`)**: Train an autoregressive Transformer on custom text and visualize the causal multi-head attention heatmaps.
   6. **Custom CSV & Edge Export**: Upload/paste any CSV dataset, train & quantize to **INT8**, and compile standalone zero-dependency inference code in **Python**, **JavaScript**, **C#**, or **Rust**.
+  7. **Facial Recognition Pipeline (`nn_scratch` + `TensorFlow 2` + `OpenCV`)**: Compare two portraits or upload photos (auto-cropped via OpenCV Haar Cascade), compute 16-D Siamese embeddings, and benchmark `FaceEncoderScratch` vs `TensorFlow 2 Keras`.
 - **Container & CI Ready**: [`Dockerfile`](Dockerfile), [`pyproject.toml`](pyproject.toml), and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Curriculum & Polyglot Implementations
 
 | Language | Track / Topic | Implementation |
 | --- | --- | --- |
-| **Python** | Scalar & Tensor Autograd, CNN, LSTM, MiniGPT, 11-Line, Studio GUI | [`nn_scratch/`](nn_scratch/), [`examples/`](examples/), [`app.py`](app.py) |
+| **Python** | Scalar & Tensor Autograd, CNN, LSTM, MiniGPT, FaceNet, Studio GUI | [`nn_scratch/`](nn_scratch/), [`tensorflow_pipeline/`](tensorflow_pipeline/), [`app.py`](app.py) |
 | **C#** | Neural Network OCR (.NET 10) | [`languages/csharp/`](languages/csharp/) |
 | **F#** | Functional Neural Networks: Training & Evaluation (.NET 10) | [`languages/fsharp/`](languages/fsharp/) |
 | **JavaScript** | Perceptron & `Float64Array` MLP (*The Nature of Code*) | [`languages/javascript/`](languages/javascript/) |
@@ -29,7 +30,7 @@ A complete, from-scratch neural network engine & interactive studio covering **S
 
 ## Running Locally
 
-### Launch Interactive 6-Tab Studio
+### Launch Interactive 7-Tab Studio
 ```powershell
 python app.py
 # Or via Docker:
@@ -39,6 +40,7 @@ docker build -t glassbox-nn . && docker run -p 8765:8765 glassbox-nn
 ### Run Tests & Demos
 ```powershell
 python -m unittest discover -s tests -v
+python examples/demo_face_recognition.py
 python examples/demo_transformer.py
 python examples/demo_traffic_signs_cnn.py
 python examples/demo_music_lstm.py

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import csv
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +27,13 @@ from .data import (
     train_val_split,
 )
 from .export import analyze_gradient_health, export_mlp_code, quantize_mlp_report
+from .face import (
+    FaceEncoderScratch,
+    cosine_similarity,
+    make_synthetic_faces,
+    preprocess_face_bytes,
+    train_face_encoder_scratch,
+)
 from .losses import CrossEntropyLoss
 from .nn import MLP, Linear, Module, ReLU, ScalarMLP, Sequential
 from .optim import SGD, AdamW, CosineAnnealingLR, clip_grad_norm_
@@ -152,6 +160,9 @@ class GuiState:
         self.lstm_model: _MusicLSTM | None = None
         self.gpt: dict[str, Any] | None = None
         self.csv_model: dict[str, Any] | None = None
+        self.face_scratch: tuple[FaceEncoderScratch, dict[str, Any]] | None = None
+        self.face_tf: Any = None
+        self.face_tf_stats: dict[str, Any] | None = None
         self.init_lab({})
 
     def init_lab(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -688,6 +699,115 @@ class GuiState:
             "backend": backend_status(),
         }
 
+    def _ensure_face_scratch(self) -> tuple[FaceEncoderScratch, dict[str, Any]]:
+        if self.face_scratch is None:
+            self.face_scratch = train_face_encoder_scratch(epochs=20, seed=42)
+        return self.face_scratch
+
+    def _ensure_face_tf(self):
+        if self.face_tf is None:
+            from tensorflow_pipeline.face_recognition_tf import FacePipelineTF
+
+            pipe = FacePipelineTF(image_size=24, emb_dim=16)
+            stats = pipe.train_synthetic(epochs=24, seed=42)
+            self.face_tf = pipe
+            self.face_tf_stats = stats
+        return self.face_tf, self.face_tf_stats
+
+    def face_train_both(self) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        self.face_scratch = train_face_encoder_scratch(epochs=20, seed=42)
+        t_scratch = time.perf_counter() - t0
+        s_model, s_stats = self.face_scratch
+
+        t1 = time.perf_counter()
+        from tensorflow_pipeline.face_recognition_tf import FacePipelineTF
+
+        pipe = FacePipelineTF(image_size=24, emb_dim=16)
+        tf_stats = pipe.train_synthetic(epochs=24, seed=42)
+        t_tf = time.perf_counter() - t1
+        self.face_tf = pipe
+        self.face_tf_stats = tf_stats
+
+        return {
+            "names": s_stats["names"],
+            "scratch": {
+                "params": s_model.num_parameters(),
+                "sec": round(t_scratch, 3),
+                "mean_same_sim": s_stats["mean_same_sim"],
+                "mean_diff_sim": s_stats["mean_diff_sim"],
+            },
+            "tensorflow": {
+                "version": tf_stats["tf_version"],
+                "params": tf_stats["params"],
+                "sec": round(t_tf, 3),
+                "mean_same_sim": tf_stats["mean_same_sim"],
+                "mean_diff_sim": tf_stats["mean_diff_sim"],
+            },
+        }
+
+    def _resolve_face_input(self, spec: dict[str, Any]) -> tuple[list[list[list[float]]], str]:
+        if spec.get("b64"):
+            raw = base64.b64decode(spec["b64"].split(",")[-1])
+            bbox = None
+            source = "Center Crop"
+            try:
+                from tensorflow_pipeline.face_recognition_tf import detect_face_bbox_opencv
+
+                bbox = detect_face_bbox_opencv(raw)
+                if bbox is not None:
+                    source = f"OpenCV Haar Face {bbox}"
+            except ImportError:
+                pass
+            return preprocess_face_bytes(raw, size=24, box=bbox), source
+
+        pid = max(0, min(4, int(spec.get("id", 0))))
+        variant = int(spec.get("variant", 0))
+        imgs, labels, names = make_synthetic_faces(
+            samples_per_id=4, size=24, noise=0.04, seed=100 + variant
+        )
+        matches = [img for img, lbl in zip(imgs, labels) if lbl == pid]
+        return matches[variant % len(matches)], f"Synthetic ({names[pid]} #{variant + 1})"
+
+    def face_verify(self, body: dict[str, Any]) -> dict[str, Any]:
+        engine = body.get("engine", "scratch")
+        img_a, src_a = self._resolve_face_input(body.get("a", {"id": 0, "variant": 0}))
+        img_b, src_b = self._resolve_face_input(body.get("b", {"id": 0, "variant": 1}))
+
+        if engine == "tensorflow":
+            pipe, _ = self._ensure_face_tf()
+            emb_a = pipe.embed_chw(img_a)
+            emb_b = pipe.embed_chw(img_b)
+            gallery = pipe.gallery
+        else:
+            s_model, s_stats = self._ensure_face_scratch()
+            s_model.eval()
+            with no_grad():
+                embs = s_model(Tensor([img_a, img_b]))
+            emb_a = embs.data[:16]
+            emb_b = embs.data[16:32]
+            gallery = s_stats["gallery"]
+
+        sim = cosine_similarity(emb_a, emb_b)
+        dist = math.sqrt(sum((x - y) ** 2 for x, y in zip(emb_a, emb_b)))
+        best_a = max(gallery.items(), key=lambda kv: cosine_similarity(emb_a, kv[1]))
+        best_b = max(gallery.items(), key=lambda kv: cosine_similarity(emb_b, kv[1]))
+
+        return {
+            "engine": engine,
+            "similarity": round(sim, 4),
+            "distance": round(dist, 4),
+            "same_person": sim >= 0.65,
+            "src_a": src_a,
+            "src_b": src_b,
+            "match_a": {"name": best_a[0], "sim": round(cosine_similarity(emb_a, best_a[1]), 4)},
+            "match_b": {"name": best_b[0], "sim": round(cosine_similarity(emb_b, best_b[1]), 4)},
+            "img_a": img_a,
+            "img_b": img_b,
+            "emb_a": [round(v, 3) for v in emb_a],
+            "emb_b": [round(v, 3) for v in emb_b],
+        }
+
 
 def make_handler(state: GuiState):
     class Handler(BaseHTTPRequestHandler):
@@ -786,6 +906,10 @@ def make_handler(state: GuiState):
                         )
                     elif path == "/api/benchmark":
                         self._send_json(state.run_benchmark())
+                    elif path == "/api/face/train":
+                        self._send_json(state.face_train_both())
+                    elif path == "/api/face/verify":
+                        self._send_json(state.face_verify(body))
                     else:
                         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             except (KeyError, ValueError, json.JSONDecodeError) as exc:

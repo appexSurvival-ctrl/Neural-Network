@@ -22,6 +22,7 @@
       <button class="tab" data-tab="lstm">4. LSTM &amp; Bench</button>
       <button class="tab" data-tab="gpt">5. Mini-Transformer</button>
       <button class="tab" data-tab="csv">6. CSV &amp; Edge Export</button>
+      <button class="tab" data-tab="face">7. Face Recognition (TF + Scratch)</button>
     </nav>
   </header>
 
@@ -291,6 +292,82 @@
           <button id="exp-copy">Copy Code</button>
         </div>
         <pre id="exp-code" class="code-box">// Click "Compile &amp; Quantize" to generate standalone inference code...</pre>
+      </div>
+    </section>
+
+    <!-- TAB 7: FACE RECOGNITION PIPELINE (SCRATCH + TENSORFLOW + OPENCV) -->
+    <section id="tab-face" class="panel-grid two-col">
+      <div class="card">
+        <div class="split-head">
+          <div>
+            <h2>Face Verification Pipeline</h2>
+            <p class="muted">Select built-in identities or upload two real face photos (auto-cropped via OpenCV Haar Cascade).</p>
+          </div>
+          <select id="face-engine">
+            <option value="scratch">Engine: nn_scratch (Pure Python)</option>
+            <option value="tensorflow">Engine: TensorFlow 2 + OpenCV</option>
+          </select>
+        </div>
+
+        <div class="face-pair">
+          <div class="face-slot">
+            <h3>Face A</h3>
+            <canvas id="face-canvas-a" width="144" height="144"></canvas>
+            <select id="face-id-a">
+              <option value="0">Alice</option><option value="1">Bob</option>
+              <option value="2">Clara</option><option value="3">David</option>
+              <option value="4">Elena</option>
+            </select>
+            <input id="face-upload-a" type="file" accept="image/*" />
+            <span id="face-src-a" class="muted">—</span>
+          </div>
+
+          <div class="face-slot">
+            <h3>Face B</h3>
+            <canvas id="face-canvas-b" width="144" height="144"></canvas>
+            <select id="face-id-b">
+              <option value="0" selected>Alice (Diff Pose)</option><option value="1">Bob</option>
+              <option value="2">Clara</option><option value="3">David</option>
+              <option value="4">Elena</option>
+            </select>
+            <input id="face-upload-b" type="file" accept="image/*" />
+            <span id="face-src-b" class="muted">—</span>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button id="face-verify" class="primary">Verify Face Pair</button>
+          <button id="face-clear-uploads">Use Synthetic Portraits</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="split-head">
+          <div>
+            <h2>Embedding Similarity &amp; Benchmark</h2>
+            <p class="muted">16-D L2-normalized Siamese embeddings trained with Cosine Contrastive Loss.</p>
+          </div>
+          <div class="badge" id="face-verdict">—</div>
+        </div>
+
+        <div class="pred-hero">
+          <div>
+            <span class="muted">Cosine Similarity</span>
+            <strong id="face-sim">—</strong>
+          </div>
+          <div>
+            <span class="muted">L2 Distance</span>
+            <strong id="face-dist">—</strong>
+          </div>
+        </div>
+
+        <div id="face-matches" class="bench-box">Click "Verify Face Pair" to compare embeddings.</div>
+        <h3>16-D Embedding Comparison (Cyan: A, Rose: B)</h3>
+        <canvas id="face-emb-chart" width="460" height="120"></canvas>
+        <div class="btn-row">
+          <button id="face-train-both">Train &amp; Benchmark Scratch vs TensorFlow</button>
+        </div>
+        <div id="face-bench" class="bench-box">Trains both pure-Python <code>FaceEncoderScratch</code> and <code>TensorFlow 2 Keras</code> side-by-side.</div>
       </div>
     </section>
   </main>
