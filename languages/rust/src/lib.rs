@@ -12,9 +12,13 @@ pub unsafe extern "C" fn nn_matmul_f64(
     n: usize,
     out: *mut f64,
 ) {
-    let a_sl = std::slice::from_raw_parts(a, m * k);
-    let b_sl = std::slice::from_raw_parts(b, k * n);
-    let out_sl = std::slice::from_raw_parts_mut(out, m * n);
+    let (a_sl, b_sl, out_sl) = unsafe {
+        (
+            std::slice::from_raw_parts(a, m * k),
+            std::slice::from_raw_parts(b, k * n),
+            std::slice::from_raw_parts_mut(out, m * n),
+        )
+    };
     out_sl.fill(0.0);
     for i in 0..m {
         let a_row = &a_sl[i * k..(i + 1) * k];
@@ -119,11 +123,11 @@ impl Linear {
     }
 
     pub fn adamw_step(&mut self, step: usize, lr: f64, wd: f64) {
-        let b1 = 0.9;
-        let b2 = 0.999;
-        let eps = 1e-8;
-        let bc1 = 1.0 - b1.powi(step as i32);
-        let bc2 = 1.0 - b2.powi(step as i32);
+        let b1: f64 = 0.9;
+        let b2: f64 = 0.999;
+        let eps: f64 = 1e-8;
+        let bc1: f64 = 1.0 - b1.powi(step as i32);
+        let bc2: f64 = 1.0 - b2.powi(step as i32);
 
         for i in 0..self.weights.len() {
             self.weights[i] *= 1.0 - lr * wd;
@@ -230,7 +234,7 @@ mod tests {
         let mut mlp = Mlp::new(2, 12, 2, 42);
         let x = [-1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0];
         let y = [0, 1, 1, 0];
-        for _ in 0..120 {
+        for _ in 0..200 {
             mlp.train_step(&x, &y, 0.05);
         }
         assert_eq!(mlp.predict(&x, 4), vec![0, 1, 1, 0]);

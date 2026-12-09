@@ -3,13 +3,12 @@
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE TypeOperators #-}
 
 module TypeSafeNN
-  ( Vec (..)
+  ( Nat (..)
+  , Vec (..)
   , Layer (..)
   , Network (..)
-  , vFromList
   , vToList
   , vMap
   , vZipWith
@@ -20,15 +19,17 @@ module TypeSafeNN
   ) where
 
 import Data.Kind (Type)
-import GHC.TypeNats (Nat, type (+), KnownNat)
+
+-- | Inductive Peano naturals for injective type-level dimension checking.
+data Nat = Z | S Nat
 
 -- | Length-indexed vector enforcing dimension safety at compile time.
 data Vec :: Nat -> Type -> Type where
-  VNil  :: Vec 0 a
-  VCons :: a -> Vec n a -> Vec (1 + n) a
+  VNil  :: Vec 'Z a
+  VCons :: a -> Vec n a -> Vec ('S n) a
 
 instance Functor (Vec n) where
-  fmap _ VNil        = VNil
+  fmap _ VNil         = VNil
   fmap f (VCons x xs) = VCons (f x) (fmap f xs)
 
 vMap :: (a -> b) -> Vec n a -> Vec n b
@@ -49,10 +50,6 @@ vToList :: Vec n a -> [a]
 vToList VNil         = []
 vToList (VCons x xs) = x : vToList xs
 
-vFromList :: [a] -> (forall n. Vec n a -> r) -> r
-vFromList []       k = k VNil
-vFromList (x : xs) k = vFromList xs (\v -> k (VCons x v))
-
 -- | Dense layer mapping i inputs to o outputs.
 data Layer (i :: Nat) (o :: Nat) = Layer
   { layerWeights :: Vec o (Vec i Double)
@@ -62,7 +59,7 @@ data Layer (i :: Nat) (o :: Nat) = Layer
 -- | Type-safe feed-forward neural network indexed by input and output sizes.
 data Network :: Nat -> Nat -> Type where
   OutLayer :: Layer i o -> Network i o
-  (:&~)    :: KnownNat h => Layer i h -> Network h o -> Network i o
+  (:&~)    :: Layer i h -> Network h o -> Network i o
 
 infixr 5 :&~
 
@@ -122,7 +119,7 @@ trainStep lr net0 input target =
        in (ws', bs', dIn)
 
     transposeMul :: Vec o' (Vec i' Double) -> Vec o' Double -> Vec i' Double -> Vec i' Double
-    transposeMul VNil _ template = vMap (const 0.0) template
+    transposeMul VNil         VNil         template = vMap (const 0.0) template
     transposeMul (VCons wRow ws) (VCons dz dzs) template =
       let acc = transposeMul ws dzs template
        in vZipWith (\w a -> w * dz + a) wRow acc
