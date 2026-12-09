@@ -64,6 +64,14 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
 
             return _json_response(get_gpu_status(), is_head=is_head)
 
+        if eff == "GET" and path == "/api/mnist/sample":
+            with state.lock:
+                return _json_response(state.mnist_sample(), is_head=is_head)
+
+        if eff == "GET" and path == "/api/face/gallery":
+            with state.lock:
+                return _json_response(state.face_gallery_list(), is_head=is_head)
+
         if method == "POST" and path.startswith("/api/"):
             # Let HTTP-Server handle its own /api/notes endpoints
             if path == "/api/notes" or path.startswith("/api/notes/"):
@@ -83,6 +91,14 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                         )
                     if path == "/api/ocr/predict":
                         return _json_response(state.ocr_predict(body["pixels"]))
+                    if path == "/api/mnist/train":
+                        return _json_response(
+                            state.mnist_train(int(body.get("epochs", 3)))
+                        )
+                    if path == "/api/mnist/predict":
+                        return _json_response(state.mnist_predict(body["pixels"]))
+                    if path == "/api/cnn/inspect_image":
+                        return _json_response(state.cnn_inspect_image(body["b64"]))
                     if path == "/api/cnn/inspect":
                         return _json_response(
                             state.cnn_inspect(
@@ -140,8 +156,11 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                             state.face_enroll(str(body.get("name", "You")), body["b64"])
                         )
                     if path == "/api/face/detect_live":
+                        engine = str(body.get("engine", "vggface2"))
+                        return _json_response(state.face_detect_live(body["b64"], engine))
+                    if path == "/api/face/gallery/remove":
                         return _json_response(
-                            state.face_detect_live(body["b64"], str(body.get("engine", "cuda")))
+                            state.face_gallery_remove(str(body["name"]))
                         )
             except (KeyError, ValueError, json.JSONDecodeError) as exc:
                 return _json_response({"error": str(exc)}, status=400)
