@@ -23,7 +23,17 @@ A complete, from-scratch neural network repository covering every language and a
 
 ## Running Locally
 
-### Python (Pure Python + Pillow for PNG/HTML charts)
+### Launch Interactive Live GUI Demo (Recommended for Presentations)
+```powershell
+python app.py
+```
+Opens the 4-tab **GlassBox NN Playground** at `http://127.0.0.1:8765`:
+1. **Boundary Lab** — Live training on Spirals/Moons/XOR, click-to-add points, real-time Weight X-Ray
+2. **Draw Digit OCR** — Draw 0–9 with your mouse and compare Python vs Browser JS inference live
+3. **CNN Filter X-Ray** — Inspect `Conv2D` + `ReLU` feature maps on noisy/shifted traffic signs
+4. **LSTM Music Studio & Benchmark** — Pick seed notes, play generated melodies via Web Audio, and run the Scalar vs Tensor speed race
+
+### Python CLI Demos & Tests (Pure Python + Pillow)
 ```powershell
 python -m unittest discover -s tests -v
 python examples/benchmark.py

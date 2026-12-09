@@ -1,0 +1,87 @@
+"""End-to-end HTTP API tests for the interactive GlassBox NN web GUI server."""
+
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+from urllib.request import Request, urlopen
+
+from nn_scratch.web_gui import create_server
+
+
+class TestWebGuiServer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server = create_server(host="127.0.0.1", port=0)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def _get(self, path: str) -> bytes:
+        with urlopen(f"http://127.0.0.1:{self.port}{path}") as resp:
+            self.assertEqual(resp.status, 200)
+            return resp.read()
+
+    def _post(self, path: str, payload: dict) -> dict:
+        req = Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            return json.loads(resp.read().decode("utf-8"))
+
+    def test_static_assets_served(self) -> None:
+        html = self._get("/").decode("utf-8")
+        self.assertIn("GlassBox NN", html)
+        css = self._get("/styles.css").decode("utf-8")
+        self.assertIn(".topbar", css)
+        js = self._get("/app.js").decode("utf-8")
+        self.assertIn("jsForwardOcr", js)
+
+    def test_lab_init_step_and_point(self) -> None:
+        init_res = self._post("/api/lab/init", {"dataset": "xor", "hidden": 12})
+        self.assertEqual(init_res["epoch"], 0)
+        self.assertEqual(init_res["n_classes"], 2)
+
+        step_res = self._post("/api/lab/step", {"epochs": 4})
+        self.assertEqual(step_res["epoch"], 4)
+        self.assertEqual(len(step_res["grid_probs"]), 34 * 34 * 2)
+
+        before = len(step_res["points"])
+        pt_res = self._post("/api/lab/point", {"x": 0.25, "y": -0.25, "label": 1})
+        self.assertEqual(len(pt_res["points"]), before + 1)
+
+    def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
+        weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))
+        self.assertEqual(len(weights["layers"]), 3)
+        self.assertEqual(len(weights["sample_x"]), 64)
+
+        pred = self._post("/api/ocr/predict", {"pixels": weights["sample_x"]})
+        self.assertIn(pred["pred"], range(10))
+        self.assertEqual(len(pred["probs"]), 10)
+        self.assertAlmostEqual(sum(pred["probs"]), 1.0, places=3)
+
+        cnn = self._post("/api/cnn/inspect", {"cls": 0, "noise": 0.05, "dx": 0, "dy": 0})
+        self.assertEqual(cnn["true_name"], "STOP")
+        self.assertEqual(len(cnn["feature_maps"]), 6)
+        self.assertEqual(len(cnn["feature_maps"][0]), 196)
+
+        lstm = self._post("/api/lstm/generate", {"seed": [0, 2, 4, 7], "length": 8})
+        self.assertEqual(len(lstm["notes"]), 12)
+        self.assertEqual(len(lstm["freqs"]), 12)
+
+        bench = self._post("/api/benchmark", {})
+        self.assertGreater(bench["speedup"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

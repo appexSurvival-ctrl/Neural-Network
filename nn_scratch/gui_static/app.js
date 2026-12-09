@@ -1,0 +1,500 @@
+"use strict";
+
+const PALETTE = [
+  [59, 130, 246],
+  [244, 63, 94],
+  [16, 185, 129],
+];
+
+async function apiPost(url, payload) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload || {}),
+  });
+  return res.json();
+}
+
+// --- Navigation Tabs ---
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".panel-grid").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "ocr" && !ocrWeights) initOcr();
+    if (btn.dataset.tab === "cnn" && !cnnLoaded) refreshCnn();
+  });
+});
+
+// ================= TAB 1: BOUNDARY LAB =================
+let labRunning = false;
+let labState = null;
+let labHistory = [];
+
+const labCanvas = document.getElementById("lab-canvas");
+const labCtx = labCanvas.getContext("2d");
+
+function labConfig() {
+  return {
+    dataset: document.getElementById("lab-dataset").value,
+    activation: document.getElementById("lab-activation").value,
+    optimizer: document.getElementById("lab-optimizer").value,
+    hidden: Number(document.getElementById("lab-hidden").value),
+    lr: Number(document.getElementById("lab-lr").value),
+    layer_norm: document.getElementById("lab-ln").checked,
+  };
+}
+
+document.getElementById("lab-hidden").addEventListener("input", (e) => {
+  document.getElementById("lab-hidden-val").textContent = e.target.value;
+});
+document.getElementById("lab-lr").addEventListener("input", (e) => {
+  document.getElementById("lab-lr-val").textContent = e.target.value;
+});
+
+function renderLab(snap) {
+  labState = snap;
+  document.getElementById("m-epoch").textContent = snap.epoch;
+  document.getElementById("m-loss").textContent = snap.train_loss.toFixed(3);
+  document.getElementById("m-acc").textContent = `${(snap.val_acc * 100).toFixed(1)}%`;
+  document.getElementById("m-gn").textContent = snap.grad_norm.toFixed(2);
+  document.getElementById("m-params").textContent = snap.params;
+
+  // Render smooth probability heatmap via offscreen upscaling
+  const res = snap.res;
+  const nc = snap.n_classes;
+  const off = document.createElement("canvas");
+  off.width = res;
+  off.height = res;
+  const octx = off.getContext("2d");
+  const imgData = octx.createImageData(res, res);
+  for (let i = 0; i < res * res; i++) {
+    let r = 0, g = 0, b = 0;
+    for (let c = 0; c < nc; c++) {
+      const p = snap.grid_probs[i * nc + c];
+      r += PALETTE[c][0] * p;
+      g += PALETTE[c][1] * p;
+      b += PALETTE[c][2] * p;
+    }
+    const idx = i * 4;
+    imgData.data[idx] = Math.round(r * 0.55 + 14);
+    imgData.data[idx + 1] = Math.round(g * 0.55 + 20);
+    imgData.data[idx + 2] = Math.round(b * 0.55 + 32);
+    imgData.data[idx + 3] = 255;
+  }
+  octx.putImageData(imgData, 0, 0);
+
+  const W = labCanvas.width;
+  const H = labCanvas.height;
+  labCtx.imageSmoothingEnabled = true;
+  labCtx.drawImage(off, 0, 0, W, H);
+
+  const [xmin, xmax, ymin, ymax] = snap.bounds;
+  for (const [wx, wy, cls] of snap.points) {
+    const px = ((wx - xmin) / (xmax - xmin)) * W;
+    const py = ((ymax - wy) / (ymax - ymin)) * H;
+    const col = PALETTE[cls % PALETTE.length];
+    labCtx.beginPath();
+    labCtx.arc(px, py, 5, 0, Math.PI * 2);
+    labCtx.fillStyle = `rgb(${col[0]}, ${col[1]}, ${col[2]})`;
+    labCtx.fill();
+    labCtx.lineWidth = 1.6;
+    labCtx.strokeStyle = "#ffffff";
+    labCtx.stroke();
+  }
+
+  drawLabChart();
+  drawWeightXray(snap.layer_weights);
+}
+
+function drawLabChart() {
+  const c = document.getElementById("lab-chart");
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (labHistory.length < 2) return;
+  const losses = labHistory.map((h) => h.train_loss);
+  const accs = labHistory.map((h) => h.val_acc);
+  const maxL = Math.max(1.0, ...losses);
+
+  const drawLine = (vals, minV, maxV, color) => {
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.2;
+    vals.forEach((v, i) => {
+      const x = 12 + (i / (vals.length - 1)) * (c.width - 24);
+      const y = c.height - 14 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (c.height - 32);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  drawLine(losses, 0, maxL, "#38bdf8");
+  drawLine(accs, 0, 1.05, "#10b981");
+  ctx.fillStyle = "#38bdf8";
+  ctx.font = "11px sans-serif";
+  ctx.fillText("Train Loss", 14, 15);
+  ctx.fillStyle = "#10b981";
+  ctx.fillText("Val Acc", 90, 15);
+}
+
+function drawWeightXray(layers) {
+  const c = document.getElementById("lab-xray");
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!layers || layers.length === 0) return;
+
+  const cols = layers.length + 1;
+  const colX = (i) => 28 + (i / (cols - 1)) * (c.width - 56);
+  const counts = [layers[0].sample.length, ...layers.map((l) => l.sample[0].length)];
+
+  const nodePos = counts.map((n, li) => {
+    const arr = [];
+    for (let j = 0; j < n; j++) {
+      const y = 24 + ((j + 0.5) / n) * (c.height - 48);
+      arr.push([colX(li), y]);
+    }
+    return arr;
+  });
+
+  layers.forEach((l, li) => {
+    const mat = l.sample;
+    for (let r = 0; r < mat.length; r++) {
+      for (let k = 0; k < mat[r].length; k++) {
+        const w = mat[r][k];
+        const mag = Math.min(1.0, Math.abs(w));
+        ctx.beginPath();
+        ctx.moveTo(nodePos[li][r][0], nodePos[li][r][1]);
+        ctx.lineTo(nodePos[li + 1][k][0], nodePos[li + 1][k][1]);
+        ctx.strokeStyle = w >= 0 ? `rgba(56,189,248,${0.15 + 0.75 * mag})` : `rgba(244,63,94,${0.15 + 0.75 * mag})`;
+        ctx.lineWidth = 0.7 + 2.2 * mag;
+        ctx.stroke();
+      }
+    }
+  });
+
+  nodePos.forEach((col) => {
+    col.forEach(([nx, ny]) => {
+      ctx.beginPath();
+      ctx.arc(nx, ny, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fill();
+    });
+  });
+}
+
+async function resetLab() {
+  labRunning = false;
+  document.getElementById("lab-toggle").textContent = "Train Live";
+  const snap = await apiPost("/api/lab/init", labConfig());
+  labHistory = [snap];
+  renderLab(snap);
+}
+
+async function labLoop() {
+  if (!labRunning) return;
+  const snap = await apiPost("/api/lab/step", { epochs: 3 });
+  labHistory.push(snap);
+  renderLab(snap);
+  if (labRunning) setTimeout(labLoop, 45);
+}
+
+document.getElementById("lab-toggle").addEventListener("click", () => {
+  labRunning = !labRunning;
+  document.getElementById("lab-toggle").textContent = labRunning ? "Pause" : "Train Live";
+  if (labRunning) labLoop();
+});
+document.getElementById("lab-step").addEventListener("click", async () => {
+  const snap = await apiPost("/api/lab/step", { epochs: 3 });
+  labHistory.push(snap);
+  renderLab(snap);
+});
+document.getElementById("lab-reset").addEventListener("click", resetLab);
+["lab-dataset", "lab-activation", "lab-optimizer", "lab-ln", "lab-hidden", "lab-lr"].forEach((id) => {
+  document.getElementById(id).addEventListener("change", resetLab);
+});
+
+labCanvas.addEventListener("click", async (e) => {
+  if (!labState) return;
+  const rect = labCanvas.getBoundingClientRect();
+  const nx = (e.clientX - rect.left) / rect.width;
+  const ny = (e.clientY - rect.top) / rect.height;
+  const [xmin, xmax, ymin, ymax] = labState.bounds;
+  const wx = xmin + nx * (xmax - xmin);
+  const wy = ymax - ny * (ymax - ymin);
+  const label = Number(document.getElementById("lab-click-class").value);
+  const snap = await apiPost("/api/lab/point", { x: wx, y: wy, label });
+  renderLab(snap);
+});
+
+// ================= TAB 2: OCR CANVAS + PORTABILITY =================
+const ocrCanvas = document.getElementById("ocr-canvas");
+const ocrCtx = ocrCanvas.getContext("2d");
+let ocrGrid = new Array(64).fill(0);
+let ocrDrawing = false;
+let ocrWeights = null;
+
+function erfApprox(x) {
+  const sign = x >= 0 ? 1 : -1;
+  const ax = Math.abs(x);
+  const t = 1.0 / (1.0 + 0.3275911 * ax);
+  const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
+  return sign * y;
+}
+
+function jsForwardOcr(pixels) {
+  let cur = pixels.slice();
+  const layers = ocrWeights.layers;
+  for (let l = 0; l < layers.length; l++) {
+    const { in: inD, out: outD, w, b } = layers[l];
+    const next = new Array(outD).fill(0);
+    for (let o = 0; o < outD; o++) {
+      let s = b[o];
+      for (let i = 0; i < inD; i++) s += cur[i] * w[i * outD + o];
+      next[o] = l < layers.length - 1 ? 0.5 * s * (1.0 + erfApprox(s / Math.SQRT2)) : s;
+    }
+    cur = next;
+  }
+  const maxV = Math.max(...cur);
+  const exps = cur.map((v) => Math.exp(v - maxV));
+  const sum = exps.reduce((a, b) => a + b, 0);
+  return exps.map((e) => e / sum);
+}
+
+function renderOcrGrid() {
+  const cell = ocrCanvas.width / 8;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const v = Math.round(ocrGrid[r * 8 + c] * 255);
+      ocrCtx.fillStyle = `rgb(${v},${v},${v})`;
+      ocrCtx.fillRect(c * cell, r * cell, cell, cell);
+      ocrCtx.strokeStyle = "#1e293b";
+      ocrCtx.strokeRect(c * cell, r * cell, cell, cell);
+    }
+  }
+}
+
+async function runOcrPredict() {
+  if (!ocrWeights) await initOcr();
+  const pyRes = await apiPost("/api/ocr/predict", { pixels: ocrGrid });
+  const jsProbs = jsForwardOcr(ocrGrid);
+  const jsPred = jsProbs.indexOf(Math.max(...jsProbs));
+  const maxDiff = Math.max(...pyRes.probs.map((p, i) => Math.abs(p - jsProbs[i])));
+
+  document.getElementById("ocr-py-pred").textContent = pyRes.pred;
+  document.getElementById("ocr-js-pred").textContent = jsPred;
+  document.getElementById("ocr-delta").textContent = `Max Δ: ${maxDiff.toExponential(2)}`;
+
+  const bars = document.getElementById("ocr-bars");
+  bars.innerHTML = pyRes.probs
+    .map(
+      (p, d) => `<div class="bar-row">
+        <span>Digit ${d}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
+        <span>${(p * 100).toFixed(1)}%</span>
+      </div>`
+    )
+    .join("");
+}
+
+async function initOcr() {
+  const res = await fetch("/api/ocr/weights");
+  ocrWeights = await res.json();
+  ocrGrid = ocrWeights.sample_x.slice();
+  renderOcrGrid();
+  await runOcrPredict();
+}
+
+function paintOcr(e) {
+  const rect = ocrCanvas.getBoundingClientRect();
+  const cx = ((e.clientX - rect.left) / rect.width) * 8;
+  const cy = ((e.clientY - rect.top) / rect.height) * 8;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const d = Math.hypot(c + 0.5 - cx, r + 0.5 - cy);
+      if (d < 1.1) {
+        ocrGrid[r * 8 + c] = Math.min(1.0, Math.max(ocrGrid[r * 8 + c], d < 0.65 ? 1.0 : 0.65));
+      }
+    }
+  }
+  renderOcrGrid();
+}
+
+ocrCanvas.addEventListener("mousedown", (e) => { ocrDrawing = true; paintOcr(e); });
+ocrCanvas.addEventListener("mousemove", (e) => { if (ocrDrawing) paintOcr(e); });
+window.addEventListener("mouseup", () => { if (ocrDrawing) { ocrDrawing = false; runOcrPredict(); } });
+
+document.getElementById("ocr-predict").addEventListener("click", runOcrPredict);
+document.getElementById("ocr-sample").addEventListener("click", initOcr);
+document.getElementById("ocr-clear").addEventListener("click", () => {
+  ocrGrid.fill(0);
+  renderOcrGrid();
+  runOcrPredict();
+});
+
+// ================= TAB 3: CNN FILTER X-RAY =================
+let cnnLoaded = false;
+
+async function refreshCnn() {
+  cnnLoaded = true;
+  const cls = Number(document.getElementById("cnn-cls").value);
+  const noise = Number(document.getElementById("cnn-noise").value);
+  const dx = Number(document.getElementById("cnn-dx").value);
+  const dy = Number(document.getElementById("cnn-dy").value);
+  document.getElementById("cnn-noise-val").textContent = noise.toFixed(2);
+  document.getElementById("cnn-dx-val").textContent = dx;
+  document.getElementById("cnn-dy-val").textContent = dy;
+
+  const res = await apiPost("/api/cnn/inspect", { cls, noise, dx, dy });
+
+  // Draw 16x16 RGB input
+  const c = document.getElementById("cnn-input");
+  const ctx = c.getContext("2d");
+  const off = document.createElement("canvas");
+  off.width = 16;
+  off.height = 16;
+  const octx = off.getContext("2d");
+  const img = octx.createImageData(16, 16);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const idx = (y * 16 + x) * 4;
+      img.data[idx] = Math.round(res.image_rgb[0][y][x] * 255);
+      img.data[idx + 1] = Math.round(res.image_rgb[1][y][x] * 255);
+      img.data[idx + 2] = Math.round(res.image_rgb[2][y][x] * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, c.width, c.height);
+
+  document.getElementById("cnn-probs").innerHTML = res.probs
+    .map(
+      (p, i) => `<div class="bar-row">
+        <span>${res.names[i]}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
+        <span>${(p * 100).toFixed(1)}%</span>
+      </div>`
+    )
+    .join("");
+
+  const grid = document.getElementById("cnn-fmaps");
+  grid.innerHTML = "";
+  res.feature_maps.forEach((fm, idx) => {
+    const card = document.createElement("div");
+    card.className = "fmap-card";
+    const fc = document.createElement("canvas");
+    fc.width = 98;
+    fc.height = 98;
+    const fctx = fc.getContext("2d");
+    const mOff = document.createElement("canvas");
+    mOff.width = 14;
+    mOff.height = 14;
+    const moctx = mOff.getContext("2d");
+    const mImg = moctx.createImageData(14, 14);
+    for (let i = 0; i < 196; i++) {
+      const v = fm[i];
+      mImg.data[i * 4] = Math.round(20 + 220 * v * v);
+      mImg.data[i * 4 + 1] = Math.round(30 + 210 * v);
+      mImg.data[i * 4 + 2] = Math.round(70 + 185 * Math.sqrt(v));
+      mImg.data[i * 4 + 3] = 255;
+    }
+    moctx.putImageData(mImg, 0, 0);
+    fctx.imageSmoothingEnabled = false;
+    fctx.drawImage(mOff, 0, 0, 98, 98);
+    const label = document.createElement("span");
+    label.textContent = `Filter #${idx + 1}`;
+    card.appendChild(fc);
+    card.appendChild(label);
+    grid.appendChild(card);
+  });
+}
+
+["cnn-cls", "cnn-noise", "cnn-dx", "cnn-dy"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", refreshCnn);
+});
+
+// ================= TAB 4: LSTM MUSIC & BENCHMARK =================
+const NOTE_NAMES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"];
+const NOTE_FREQS = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25];
+let seedNotes = [0, 2, 4, 7];
+let lastGen = null;
+let audioCtx = null;
+
+function playTone(freq, dur = 0.2) {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "triangle";
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.22, audioCtx.currentTime + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + dur + 0.02);
+}
+
+const piano = document.getElementById("lstm-piano");
+NOTE_NAMES.forEach((name, idx) => {
+  const k = document.createElement("div");
+  k.className = "key";
+  k.textContent = name;
+  k.addEventListener("click", () => {
+    playTone(NOTE_FREQS[idx], 0.22);
+    seedNotes.push(idx);
+    if (seedNotes.length > 4) seedNotes.shift();
+    document.getElementById("lstm-seed-text").textContent = seedNotes.map((i) => NOTE_NAMES[i]).join(" → ");
+    k.classList.add("active");
+    setTimeout(() => k.classList.remove("active"), 180);
+  });
+  piano.appendChild(k);
+});
+
+document.getElementById("lstm-reset-seed").addEventListener("click", () => {
+  seedNotes = [0, 2, 4, 7];
+  document.getElementById("lstm-seed-text").textContent = seedNotes.map((i) => NOTE_NAMES[i]).join(" → ");
+});
+
+function playGeneratedSequence(data) {
+  const roll = document.getElementById("lstm-roll");
+  roll.innerHTML = "";
+  const pills = data.notes.map((n) => {
+    const el = document.createElement("span");
+    el.className = "note-pill";
+    el.textContent = n;
+    roll.appendChild(el);
+    return el;
+  });
+
+  data.freqs.forEach((f, idx) => {
+    setTimeout(() => {
+      pills.forEach((p) => p.classList.remove("playing"));
+      pills[idx].classList.add("playing");
+      playTone(f, 0.2);
+    }, idx * 210);
+  });
+}
+
+document.getElementById("lstm-gen").addEventListener("click", async () => {
+  lastGen = await apiPost("/api/lstm/generate", { seed: seedNotes, length: 16 });
+  playGeneratedSequence(lastGen);
+});
+document.getElementById("lstm-replay").addEventListener("click", () => {
+  if (lastGen) playGeneratedSequence(lastGen);
+});
+
+document.getElementById("bench-run").addEventListener("click", async () => {
+  const box = document.getElementById("bench-results");
+  box.textContent = "Running ScalarMLP vs Tensor MLP benchmark...";
+  const b = await apiPost("/api/benchmark", {});
+  box.innerHTML = `
+    <div><strong>ScalarMLP</strong> (<code>__slots__</code> + fused dot): ${b.scalar_sec}s (${b.scalar_sps} steps/s)</div>
+    <div><strong>Tensor MLP</strong> (<code>map(mul)</code> GEMM + fused CE): ${b.tensor_sec}s (${b.tensor_sps} steps/s)</div>
+    <div style="color:#10b981;font-weight:700;margin-top:4px;">Speedup: ${b.speedup}× faster</div>
+  `;
+});
+
+// Boot Tab 1 on load
+resetLab();

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GlassBox NN — Zero-Dependency Neural Network Playground</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>GlassBox NN</h1>
+        <p>Zero-ML-Dependency Autograd, CNN &amp; LSTM Engine Across 7 Languages</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="lab">1. Boundary Lab</button>
+      <button class="tab" data-tab="ocr">2. Draw OCR (Py ↔ JS)</button>
+      <button class="tab" data-tab="cnn">3. CNN Filter X-Ray</button>
+      <button class="tab" data-tab="lstm">4. LSTM Music &amp; Bench</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: DECISION BOUNDARY LAB -->
+    <section id="tab-lab" class="panel-grid active">
+      <aside class="card controls">
+        <h2>Network Controls</h2>
+        <label>Dataset
+          <select id="lab-dataset">
+            <option value="spirals" selected>3-Class Spirals</option>
+            <option value="moons">2-Class Moons</option>
+            <option value="xor">2-Class XOR</option>
+          </select>
+        </label>
+        <label>Activation
+          <select id="lab-activation">
+            <option value="gelu" selected>GELU (Exact erf)</option>
+            <option value="relu">ReLU</option>
+            <option value="tanh">Tanh</option>
+          </select>
+        </label>
+        <label>Optimizer
+          <select id="lab-optimizer">
+            <option value="adamw" selected>AdamW (Decoupled WD)</option>
+            <option value="sgd">SGD + Nesterov</option>
+          </select>
+        </label>
+        <label>Hidden Width: <span id="lab-hidden-val">24</span>
+          <input id="lab-hidden" type="range" min="8" max="36" step="4" value="24" />
+        </label>
+        <label>Learning Rate: <span id="lab-lr-val">0.03</span>
+          <input id="lab-lr" type="range" min="0.005" max="0.1" step="0.005" value="0.03" />
+        </label>
+        <label class="checkbox">
+          <input id="lab-ln" type="checkbox" checked />
+          Enable LayerNorm
+        </label>
+        <div class="btn-row">
+          <button id="lab-toggle" class="primary">Train Live</button>
+          <button id="lab-step">Step +3</button>
+          <button id="lab-reset">Reset</button>
+        </div>
+        <div class="hint">
+          Click canvas to drop a custom point (Class:
+          <select id="lab-click-class">
+            <option value="0">0 (Blue)</option>
+            <option value="1">1 (Rose)</option>
+            <option value="2">2 (Emerald)</option>
+          </select>)
+        </div>
+      </aside>
+
+      <div class="card center-stage">
+        <div class="metrics-bar">
+          <div><span>Epoch</span><strong id="m-epoch">0</strong></div>
+          <div><span>Train Loss</span><strong id="m-loss">—</strong></div>
+          <div><span>Val Acc</span><strong id="m-acc">—</strong></div>
+          <div><span>Grad Norm</span><strong id="m-gn">—</strong></div>
+          <div><span>Params</span><strong id="m-params">—</strong></div>
+        </div>
+        <canvas id="lab-canvas" width="460" height="460"></canvas>
+      </div>
+
+      <aside class="card side-charts">
+        <h3>Loss &amp; Accuracy</h3>
+        <canvas id="lab-chart" width="320" height="190"></canvas>
+        <h3>Live Weight X-Ray</h3>
+        <canvas id="lab-xray" width="320" height="220"></canvas>
+      </aside>
+    </section>
+
+    <!-- TAB 2: OCR CANVAS + CROSS-LANGUAGE PORTABILITY -->
+    <section id="tab-ocr" class="panel-grid two-col">
+      <div class="card">
+        <h2>Draw a Digit (0–9)</h2>
+        <p class="muted">Paint on the 8×8 grid. Inference runs simultaneously in Python <code>nn_scratch</code> and pure Browser JavaScript using exported JSON weights.</p>
+        <div class="ocr-stage">
+          <canvas id="ocr-canvas" width="320" height="320"></canvas>
+        </div>
+        <div class="btn-row">
+          <button id="ocr-predict" class="primary">Predict Now</button>
+          <button id="ocr-sample">Load Val Sample</button>
+          <button id="ocr-clear">Clear</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="split-head">
+          <div>
+            <h2>Cross-Language Inference</h2>
+            <p class="muted">Python Backend vs Browser JS (Zero-Dependency Portability)</p>
+          </div>
+          <div class="badge" id="ocr-delta">Max Δ: —</div>
+        </div>
+        <div class="pred-hero">
+          <div>
+            <span class="muted">Python Prediction</span>
+            <strong id="ocr-py-pred">—</strong>
+          </div>
+          <div>
+            <span class="muted">Browser JS Prediction</span>
+            <strong id="ocr-js-pred">—</strong>
+          </div>
+        </div>
+        <div id="ocr-bars" class="prob-bars"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: CNN FILTER X-RAY -->
+    <section id="tab-cnn" class="panel-grid two-col">
+      <div class="card">
+        <h2>Traffic Sign Input (16×16 RGB)</h2>
+        <div class="controls-inline">
+          <label>Sign Class
+            <select id="cnn-cls">
+              <option value="0">STOP (Red Octagon)</option>
+              <option value="1">YIELD (Yellow Triangle)</option>
+              <option value="2">SPEED LIMIT (Ring)</option>
+              <option value="3">TURN RIGHT (Chevron)</option>
+            </select>
+          </label>
+          <label>Noise: <span id="cnn-noise-val">0.06</span>
+            <input id="cnn-noise" type="range" min="0" max="0.35" step="0.02" value="0.06" />
+          </label>
+          <label>Shift X: <span id="cnn-dx-val">0</span>
+            <input id="cnn-dx" type="range" min="-2" max="2" step="1" value="0" />
+          </label>
+          <label>Shift Y: <span id="cnn-dy-val">0</span>
+            <input id="cnn-dy" type="range" min="-2" max="2" step="1" value="0" />
+          </label>
+        </div>
+        <div class="cnn-input-wrap">
+          <canvas id="cnn-input" width="224" height="224"></canvas>
+          <div id="cnn-probs" class="prob-bars"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Conv2D + ReLU Feature Maps (6 Filters, 14×14)</h2>
+        <p class="muted">Real activations computed via pure-Python <code>im2col</code> GEMM in <code>nn_scratch.cnn.Conv2D</code>.</p>
+        <div id="cnn-fmaps" class="fmap-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: LSTM MUSIC STUDIO & BENCHMARK -->
+    <section id="tab-lstm" class="panel-grid two-col">
+      <div class="card">
+        <h2>LSTM Symbolic Music Generator</h2>
+        <p class="muted">Click 4 seed notes, then generate &amp; synthesize a melody via <code>nn_scratch.rnn.LSTM</code> + Web Audio API.</p>
+        <div class="piano" id="lstm-piano"></div>
+        <div class="seed-row">
+          <span>Seed Motif:</span>
+          <strong id="lstm-seed-text">C4 → E4 → G4 → C5</strong>
+          <button id="lstm-reset-seed">Reset Seed</button>
+        </div>
+        <div class="btn-row">
+          <button id="lstm-gen" class="primary">Generate &amp; Play</button>
+          <button id="lstm-replay">Replay Melody</button>
+        </div>
+        <div id="lstm-roll" class="note-roll"></div>
+      </div>
+
+      <div class="card">
+        <h2>Optimization Race &amp; Polyglot Track</h2>
+        <p class="muted">Benchmark Scalar Autograd (<code>__slots__</code> + fused dot) vs Batched Tensor (<code>map(mul)</code> GEMM).</p>
+        <button id="bench-run" class="primary">Run Live Benchmark</button>
+        <div id="bench-results" class="bench-box">
+          Click "Run Live Benchmark" to measure real throughput on this machine.
+        </div>
+        <h3>Polyglot Implementations</h3>
+        <div class="poly-grid">
+          <div class="poly-pill"><strong>Python</strong><span>Autograd, CNN, LSTM, 11-Line</span></div>
+          <div class="poly-pill"><strong>C# (.NET 10)</strong><span>8×8 OCR (98.75% Val Acc)</span></div>
+          <div class="poly-pill"><strong>F# (.NET 10)</strong><span>Functional Moons (98.33%)</span></div>
+          <div class="poly-pill"><strong>JavaScript</strong><span>Perceptron + Float64 MLP</span></div>
+          <div class="poly-pill"><strong>Java (JDK 17)</strong><span>Nature of Code Matrix MLP</span></div>
+          <div class="poly-pill"><strong>Go / Haskell / Rust</strong><span>Flat Slice / GADTs / AdamW</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
