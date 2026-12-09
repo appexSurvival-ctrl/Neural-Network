@@ -779,27 +779,39 @@ class GuiState:
             "feature_maps": fmaps,
         }
 
-    def _ensure_vgg_face(self):
+    def _try_vgg_face(self):
+        if self.vgg_face is False:
+            return None
         if self.vgg_face is None:
-            from gpu_pipeline import FaceNetVGGFace2
+            try:
+                from gpu_pipeline import FaceNetVGGFace2
 
-            gallery_file = (
-                Path(__file__).resolve().parents[1] / "outputs" / "face_gallery_vgg.json"
-            )
-            self.vgg_face = FaceNetVGGFace2(gallery_path=gallery_file)
+                gallery_file = (
+                    Path(__file__).resolve().parents[1] / "outputs" / "face_gallery_vgg.json"
+                )
+                self.vgg_face = FaceNetVGGFace2(gallery_path=gallery_file)
+            except (ImportError, OSError):
+                self.vgg_face = False
+                return None
         return self.vgg_face
 
     def face_gallery_list(self) -> dict[str, Any]:
-        try:
-            vgg = self._ensure_vgg_face()
+        vgg = self._try_vgg_face()
+        if vgg is not None:
             return {"enrolled": vgg.list_enrolled()}
-        except Exception:
-            return {"enrolled": []}
+        return {
+            "enrolled": [
+                {"name": name, "preview": self._chw_to_b64_jpeg(img)}
+                for name, img in self.custom_faces.items()
+            ]
+        }
 
     def face_gallery_remove(self, name: str) -> dict[str, Any]:
-        vgg = self._ensure_vgg_face()
-        vgg.remove_enrolled(name)
-        return {"enrolled": vgg.list_enrolled()}
+        vgg = self._try_vgg_face()
+        if vgg is not None:
+            vgg.remove_enrolled(name)
+        self.custom_faces.pop(name, None)
+        return self.face_gallery_list()
 
     def _ensure_face_cuda(self):
         if self.face_cuda is None:
@@ -918,7 +930,7 @@ class GuiState:
     def face_enroll(self, name: str, b64: str) -> dict[str, Any]:
         clean_name = name.strip() or "You"
         raw = base64.b64decode(b64.split(",")[-1])
-        vgg_res = self._ensure_vgg_face().enroll(clean_name, raw)
+        vgg = self._try_vgg_face()
 
         bbox = None
         try:
@@ -929,18 +941,31 @@ class GuiState:
             pass
         face_chw = preprocess_face_bytes(raw, size=24, box=bbox)
         self.custom_faces[clean_name] = face_chw
+
+        if vgg is not None:
+            vgg_res = vgg.enroll(clean_name, raw)
+            return {
+                "enrolled": clean_name,
+                "detected_face_box": vgg_res["detected_face_box"],
+                "total_custom_identities": vgg_res["total_identities"],
+                "preview": vgg_res["preview"],
+                "gallery": vgg.list_enrolled(),
+            }
         return {
             "enrolled": clean_name,
-            "detected_face_box": vgg_res["detected_face_box"],
-            "total_custom_identities": vgg_res["total_identities"],
-            "preview": vgg_res["preview"],
-            "gallery": self._ensure_vgg_face().list_enrolled(),
+            "detected_face_box": list(bbox) if bbox is not None else None,
+            "total_custom_identities": len(self.custom_faces),
+            "preview": self._chw_to_b64_jpeg(face_chw),
+            "gallery": self.face_gallery_list()["enrolled"],
         }
 
     def face_detect_live(self, b64: str, engine: str = "vggface2") -> dict[str, Any]:
         raw = base64.b64decode(b64.split(",")[-1])
         if engine == "vggface2":
-            return self._ensure_vgg_face().detect_live(raw)
+            vgg = self._try_vgg_face()
+            if vgg is not None:
+                return vgg.detect_live(raw)
+            engine = "cuda"
 
         t0 = time.perf_counter()
         fw = fh = 0
@@ -1008,14 +1033,17 @@ class GuiState:
         spec_a = body.get("a", {})
         spec_b = body.get("b", {})
         if engine == "vggface2":
-            if not spec_a.get("b64") or not spec_b.get("b64"):
-                raise ValueError(
-                    "VGGFace2 compares real uploaded or camera photos. "
-                    "Upload/snap Face A & Face B (or switch engine for synthetic test)."
-                )
-            raw_a = base64.b64decode(spec_a["b64"].split(",")[-1])
-            raw_b = base64.b64decode(spec_b["b64"].split(",")[-1])
-            return self._ensure_vgg_face().verify_pair(raw_a, raw_b)
+            vgg = self._try_vgg_face()
+            if vgg is not None:
+                if not spec_a.get("b64") or not spec_b.get("b64"):
+                    raise ValueError(
+                        "VGGFace2 compares real uploaded or camera photos. "
+                        "Upload/snap Face A & Face B (or switch engine for synthetic test)."
+                    )
+                raw_a = base64.b64decode(spec_a["b64"].split(",")[-1])
+                raw_b = base64.b64decode(spec_b["b64"].split(",")[-1])
+                return vgg.verify_pair(raw_a, raw_b)
+            engine = "cuda"
 
         img_a, src_a = self._resolve_face_input(spec_a if spec_a else {"id": 0, "variant": 0})
         img_b, src_b = self._resolve_face_input(spec_b if spec_b else {"id": 0, "variant": 1})

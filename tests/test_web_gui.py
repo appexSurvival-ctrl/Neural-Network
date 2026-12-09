@@ -131,6 +131,12 @@ class TestWebGuiServer(unittest.TestCase):
         self.assertEqual(det["frame_h"], 48)
         self.assertIsInstance(det["faces"], list)
 
+        det_default = self._post("/api/face/detect_live", {"b64": b64_img})
+        self.assertIsInstance(det_default["faces"], list)
+
+        ver_default = self._post("/api/face/verify", {"a": {"b64": b64_img}, "b": {"b64": b64_img}})
+        self.assertTrue(ver_default["same_person"])
+
         gal = json.loads(self._get("/api/face/gallery").decode("utf-8"))
         self.assertIn("enrolled", gal)
 
