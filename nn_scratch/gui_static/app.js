@@ -510,13 +510,17 @@ document.getElementById("lstm-replay").addEventListener("click", () => {
 
 document.getElementById("bench-run").addEventListener("click", async () => {
   const box = document.getElementById("bench-results");
-  box.textContent = "Running ScalarMLP vs Tensor MLP benchmark...";
+  box.textContent = "Running ScalarMLP vs Tensor MLP vs RTX CUDA GPU benchmark...";
   const b = await apiPost("/api/benchmark", {});
+  const gb = b.gpu_bench;
+  const gpuLine = gb && gb.cuda_available
+    ? `<div><strong>${gb.gpu_name} CUDA</strong> (1024×1024 FP32): ${gb.gpu_sec}s (<strong>${gb.gpu_gflops} GFLOP/s</strong>, ${gb.gpu_speedup}× vs PyTorch CPU)</div>`
+    : `<div><strong>PyTorch CPU</strong> (1024×1024 FP32): ${gb ? gb.cpu_sec : "—"}s (${gb ? gb.cpu_gflops : "—"} GFLOP/s)</div>`;
   box.innerHTML = `
-    <div><strong>Active Backend:</strong> <code>${b.backend.backend}</code></div>
+    <div><strong>Active Pure-Python Backend:</strong> <code>${b.backend.backend}</code></div>
     <div><strong>ScalarMLP</strong> (<code>__slots__</code> + fused dot): ${b.scalar_sec}s (${b.scalar_sps} steps/s)</div>
-    <div><strong>Tensor MLP</strong> (<code>map(mul)</code> / FFI GEMM): ${b.tensor_sec}s (${b.tensor_sps} steps/s)</div>
-    <div style="color:#10b981;font-weight:700;margin-top:4px;">Speedup: ${b.speedup}× faster</div>
+    <div><strong>Tensor MLP</strong> (<code>map(mul)</code> GEMM): ${b.tensor_sec}s (${b.tensor_sps} steps/s) — <span style="color:#10b981;font-weight:700">${b.speedup}× vs Scalar</span></div>
+    ${gpuLine}
   `;
 });
 
@@ -735,14 +739,32 @@ document.getElementById("face-clear-uploads").addEventListener("click", () => {
 
 document.getElementById("face-train-both").addEventListener("click", async () => {
   const box = document.getElementById("face-bench");
-  box.textContent = "Training nn_scratch Siamese CNN and TensorFlow 2 Keras encoder...";
+  box.textContent = "Training nn_scratch, TensorFlow 2, and RTX CUDA encoders...";
   const res = await apiPost("/api/face/train", {});
   box.innerHTML =
     `<div><strong>nn_scratch</strong> (${res.scratch.params} params, ${res.scratch.sec}s): ` +
     `same_sim=${res.scratch.mean_same_sim} vs diff_sim=${res.scratch.mean_diff_sim}</div>` +
     `<div><strong>TensorFlow ${res.tensorflow.version}</strong> (${res.tensorflow.params} params, ${res.tensorflow.sec}s): ` +
-    `same_sim=${res.tensorflow.mean_same_sim} vs diff_sim=${res.tensorflow.mean_diff_sim}</div>`;
+    `same_sim=${res.tensorflow.mean_same_sim} vs diff_sim=${res.tensorflow.mean_diff_sim}</div>` +
+    `<div><strong>PyTorch (${res.cuda.device} — ${res.cuda.gpu_name})</strong> (${res.cuda.params} params, ${res.cuda.sec}s): ` +
+    `same_sim=${res.cuda.mean_same_sim} vs diff_sim=${res.cuda.mean_diff_sim}</div>`;
 });
 
+async function refreshGpuPill() {
+  const pill = document.getElementById("gpu-pill");
+  try {
+    const res = await fetch("/api/gpu");
+    const g = await res.json();
+    if (g.available) {
+      pill.textContent = `CUDA Ready: ${g.name} (${g.total_vram_mb} MB)`;
+    } else {
+      pill.textContent = "CPU Mode";
+    }
+  } catch {
+    pill.textContent = "CPU Mode";
+  }
+}
+
 // Boot Tab 1 on load
+refreshGpuPill();
 resetLab();

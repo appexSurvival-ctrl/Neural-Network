@@ -15,7 +15,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pillow flake8 tensorflow "opencv-python-headless>=4.10,<5.0"
-      - run: flake8 app.py nn_scratch tensorflow_pipeline examples tests --max-line-length=100
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: flake8 app.py nn_scratch tensorflow_pipeline gpu_pipeline examples tests --max-line-length=100
       - run: python -m unittest discover -s tests -v
       - run: python examples/benchmark.py
       - run: python examples/demo_transformer.py

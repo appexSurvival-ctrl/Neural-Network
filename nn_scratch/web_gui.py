@@ -163,6 +163,8 @@ class GuiState:
         self.face_scratch: tuple[FaceEncoderScratch, dict[str, Any]] | None = None
         self.face_tf: Any = None
         self.face_tf_stats: dict[str, Any] | None = None
+        self.face_cuda: Any = None
+        self.face_cuda_stats: dict[str, Any] | None = None
         self.init_lab({})
 
     def init_lab(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -690,6 +692,9 @@ class GuiState:
             t_opt.step()
         t_tensor = time.perf_counter() - t1
 
+        from gpu_pipeline import benchmark_cuda_vs_cpu, get_gpu_status
+
+        gpu_bench = benchmark_cuda_vs_cpu(matrix_size=1024, iters=12)
         return {
             "scalar_sec": round(t_scalar, 4),
             "tensor_sec": round(t_tensor, 4),
@@ -697,6 +702,8 @@ class GuiState:
             "tensor_sps": round(steps / max(t_tensor, 1e-6), 1),
             "speedup": round(t_scalar / max(t_tensor, 1e-6), 1),
             "backend": backend_status(),
+            "gpu_status": get_gpu_status(),
+            "gpu_bench": gpu_bench,
         }
 
     def _ensure_face_scratch(self) -> tuple[FaceEncoderScratch, dict[str, Any]]:
@@ -714,6 +721,16 @@ class GuiState:
             self.face_tf_stats = stats
         return self.face_tf, self.face_tf_stats
 
+    def _ensure_face_cuda(self):
+        if self.face_cuda is None:
+            from gpu_pipeline import FacePipelineCUDA
+
+            pipe = FacePipelineCUDA(image_size=24, emb_dim=16)
+            stats = pipe.train_synthetic(epochs=30, seed=42)
+            self.face_cuda = pipe
+            self.face_cuda_stats = stats
+        return self.face_cuda, self.face_cuda_stats
+
     def face_train_both(self) -> dict[str, Any]:
         t0 = time.perf_counter()
         self.face_scratch = train_face_encoder_scratch(epochs=20, seed=42)
@@ -729,6 +746,15 @@ class GuiState:
         self.face_tf = pipe
         self.face_tf_stats = tf_stats
 
+        t2 = time.perf_counter()
+        from gpu_pipeline import FacePipelineCUDA
+
+        c_pipe = FacePipelineCUDA(image_size=24, emb_dim=16)
+        c_stats = c_pipe.train_synthetic(epochs=30, seed=42)
+        t_cuda = time.perf_counter() - t2
+        self.face_cuda = c_pipe
+        self.face_cuda_stats = c_stats
+
         return {
             "names": s_stats["names"],
             "scratch": {
@@ -743,6 +769,14 @@ class GuiState:
                 "sec": round(t_tf, 3),
                 "mean_same_sim": tf_stats["mean_same_sim"],
                 "mean_diff_sim": tf_stats["mean_diff_sim"],
+            },
+            "cuda": {
+                "device": c_stats["device"],
+                "gpu_name": c_stats["gpu_name"],
+                "params": c_stats["params"],
+                "sec": round(t_cuda, 3),
+                "mean_same_sim": c_stats["mean_same_sim"],
+                "mean_diff_sim": c_stats["mean_diff_sim"],
             },
         }
 
@@ -776,6 +810,11 @@ class GuiState:
 
         if engine == "tensorflow":
             pipe, _ = self._ensure_face_tf()
+            emb_a = pipe.embed_chw(img_a)
+            emb_b = pipe.embed_chw(img_b)
+            gallery = pipe.gallery
+        elif engine == "cuda":
+            pipe, _ = self._ensure_face_cuda()
             emb_a = pipe.embed_chw(img_a)
             emb_b = pipe.embed_chw(img_b)
             gallery = pipe.gallery
@@ -838,6 +877,10 @@ def make_handler(state: GuiState):
             elif path == "/api/ocr/weights":
                 with state.lock:
                     self._send_json(state.ocr_weights_payload())
+            elif path == "/api/gpu":
+                from gpu_pipeline import get_gpu_status
+
+                self._send_json(get_gpu_status())
             else:
                 self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 

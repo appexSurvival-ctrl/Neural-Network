@@ -12,8 +12,9 @@
       <span class="dot"></span>
       <div>
         <h1>GlassBox NN Studio</h1>
-        <p>Zero-Dependency Autograd, CNN, LSTM, Transformer &amp; Edge Compiler Across 7 Languages</p>
+        <p>Zero-Dependency Autograd, CNN, LSTM, Transformer &amp; CUDA GPU Suite</p>
       </div>
+      <div class="badge" id="gpu-pill">Checking GPU...</div>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="lab">1. Boundary Lab</button>
@@ -305,6 +306,7 @@
           </div>
           <select id="face-engine">
             <option value="scratch">Engine: nn_scratch (Pure Python)</option>
+            <option value="cuda">Engine: RTX CUDA GPU (PyTorch)</option>
             <option value="tensorflow">Engine: TensorFlow 2 + OpenCV</option>
           </select>
         </div>
@@ -365,9 +367,9 @@
         <h3>16-D Embedding Comparison (Cyan: A, Rose: B)</h3>
         <canvas id="face-emb-chart" width="460" height="120"></canvas>
         <div class="btn-row">
-          <button id="face-train-both">Train &amp; Benchmark Scratch vs TensorFlow</button>
+          <button id="face-train-both">Train &amp; Benchmark Scratch vs TF vs RTX CUDA</button>
         </div>
-        <div id="face-bench" class="bench-box">Trains both pure-Python <code>FaceEncoderScratch</code> and <code>TensorFlow 2 Keras</code> side-by-side.</div>
+        <div id="face-bench" class="bench-box">Trains pure-Python <code>FaceEncoderScratch</code>, <code>TensorFlow 2</code>, and <code>RTX CUDA GPU</code> side-by-side.</div>
       </div>
     </section>
   </main>

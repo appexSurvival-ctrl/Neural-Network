@@ -4,6 +4,7 @@ A complete, from-scratch neural network engine & interactive studio covering **S
 
 ## Startup-Ready Capabilities
 
+- **CUDA GPU Acceleration (NVIDIA RTX 5050 / PyTorch CUDA 12.8)** ([`gpu_pipeline/`](gpu_pipeline/), [`examples/benchmark_gpu.py`](examples/benchmark_gpu.py)): Native Windows CUDA training (`FacePipelineCUDA`) + live FP32 GFLOP/s GPU vs CPU benchmarking and VRAM telemetry in the Studio UI.
 - **Autograd & Modern Layers**: Scalar `Value` (`__slots__` + iterative DFS) and `Tensor` (`map(mul)` GEMM + optional Rust `cdylib` FFI acceleration via [`nn_scratch/accel.py`](nn_scratch/accel.py)), `Linear`, `LayerNorm`, `Dropout`, `GELU`, `Conv2D`, `MaxPool2D`, `LSTM`, `Embedding`, `CausalSelfAttention`, and `MiniGPT`.
 - **7-Tab Interactive Studio** ([`app.py`](app.py)):
   1. **Boundary Lab**: Live 2D Spirals/Moons/XOR training, click-to-add custom points, live Weight X-Ray, and **per-layer gradient health diagnostics** (vanishing/exploding alerts).
@@ -40,6 +41,7 @@ docker build -t glassbox-nn . && docker run -p 8765:8765 glassbox-nn
 ### Run Tests & Demos
 ```powershell
 python -m unittest discover -s tests -v
+python examples/benchmark_gpu.py
 python examples/demo_face_recognition.py
 python examples/demo_transformer.py
 python examples/demo_traffic_signs_cnn.py

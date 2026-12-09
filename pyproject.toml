@@ -13,12 +13,13 @@ dependencies = []
 [project.optional-dependencies]
 viz = ["pillow>=10.0"]
 face = ["tensorflow>=2.18", "opencv-python-headless>=4.10,<5.0"]
+gpu = ["torch>=2.7"]
 
 [project.scripts]
 glassbox-nn = "app:main"
 
 [tool.setuptools.packages.find]
-include = ["nn_scratch*", "tensorflow_pipeline*"]
+include = ["nn_scratch*", "tensorflow_pipeline*", "gpu_pipeline*"]
 
 [tool.setuptools.package-data]
 nn_scratch = ["gui_static/*"]

@@ -106,6 +106,13 @@ class TestWebGuiServer(unittest.TestCase):
             tf_res["tensorflow"]["mean_same_sim"],
             tf_res["tensorflow"]["mean_diff_sim"],
         )
+        self.assertGreater(
+            tf_res["cuda"]["mean_same_sim"],
+            tf_res["cuda"]["mean_diff_sim"],
+        )
+
+        gpu_info = json.loads(self._get("/api/gpu").decode("utf-8"))
+        self.assertIn("available", gpu_info)
 
     def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
         weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))
