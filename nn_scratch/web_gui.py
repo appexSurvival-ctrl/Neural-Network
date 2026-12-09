@@ -165,6 +165,8 @@ class GuiState:
         self.face_tf_stats: dict[str, Any] | None = None
         self.face_cuda: Any = None
         self.face_cuda_stats: dict[str, Any] | None = None
+        self.vgg_face: Any = None
+        self.mnist_gpu: Any = None
         self.custom_faces: dict[str, list[list[list[float]]]] = {}
         self.init_lab({})
 
@@ -732,6 +734,73 @@ class GuiState:
             self.face_tf_stats = stats
         return self.face_tf, self.face_tf_stats
 
+    def _ensure_mnist_gpu(self):
+        if self.mnist_gpu is None:
+            from gpu_pipeline import RealMnistCUDA
+
+            self.mnist_gpu = RealMnistCUDA()
+        return self.mnist_gpu
+
+    def mnist_train(self, epochs: int = 3) -> dict[str, Any]:
+        m = self._ensure_mnist_gpu()
+        return m.train(epochs=max(1, min(10, epochs)))
+
+    def mnist_predict(self, pixels: list[float]) -> dict[str, Any]:
+        if len(pixels) != 784:
+            raise ValueError(f"Expected 784 pixels (28x28), got {len(pixels)}")
+        return self._ensure_mnist_gpu().predict_28x28(pixels)
+
+    def mnist_sample(self) -> dict[str, Any]:
+        return self._ensure_mnist_gpu().sample_28x28()
+
+    def cnn_inspect_image(self, b64: str) -> dict[str, Any]:
+        raw = base64.b64decode(b64.split(",")[-1])
+        img = preprocess_face_bytes(raw, size=16)
+        model = self._ensure_cnn()
+        with no_grad():
+            x = Tensor([img])
+            conv_act = model.layers[1](model.layers[0](x))
+            pooled = model.layers[2](conv_act)
+            logits = model.layers[4](model.layers[3](pooled))
+            probs = logits.softmax().data
+        fmaps = []
+        spatial = 14 * 14
+        for ch in range(6):
+            raw_fm = conv_act.data[ch * spatial:(ch + 1) * spatial]
+            hi = max(max(raw_fm), 1e-6)
+            fmaps.append([round(v / hi, 3) for v in raw_fm])
+        pred_idx = max(range(4), key=lambda i: probs[i])
+        return {
+            "true_name": "Uploaded Image",
+            "pred_name": _SIGN_NAMES[pred_idx],
+            "names": _SIGN_NAMES,
+            "probs": [round(p, 4) for p in probs],
+            "image_rgb": img,
+            "feature_maps": fmaps,
+        }
+
+    def _ensure_vgg_face(self):
+        if self.vgg_face is None:
+            from gpu_pipeline import FaceNetVGGFace2
+
+            gallery_file = (
+                Path(__file__).resolve().parents[1] / "outputs" / "face_gallery_vgg.json"
+            )
+            self.vgg_face = FaceNetVGGFace2(gallery_path=gallery_file)
+        return self.vgg_face
+
+    def face_gallery_list(self) -> dict[str, Any]:
+        try:
+            vgg = self._ensure_vgg_face()
+            return {"enrolled": vgg.list_enrolled()}
+        except Exception:
+            return {"enrolled": []}
+
+    def face_gallery_remove(self, name: str) -> dict[str, Any]:
+        vgg = self._ensure_vgg_face()
+        vgg.remove_enrolled(name)
+        return {"enrolled": vgg.list_enrolled()}
+
     def _ensure_face_cuda(self):
         if self.face_cuda is None:
             from gpu_pipeline import FacePipelineCUDA
@@ -849,6 +918,8 @@ class GuiState:
     def face_enroll(self, name: str, b64: str) -> dict[str, Any]:
         clean_name = name.strip() or "You"
         raw = base64.b64decode(b64.split(",")[-1])
+        vgg_res = self._ensure_vgg_face().enroll(clean_name, raw)
+
         bbox = None
         try:
             from tensorflow_pipeline.face_recognition_tf import detect_face_bbox_opencv
@@ -860,14 +931,18 @@ class GuiState:
         self.custom_faces[clean_name] = face_chw
         return {
             "enrolled": clean_name,
-            "detected_face_box": list(bbox) if bbox else None,
-            "total_custom_identities": len(self.custom_faces),
-            "img": face_chw,
+            "detected_face_box": vgg_res["detected_face_box"],
+            "total_custom_identities": vgg_res["total_identities"],
+            "preview": vgg_res["preview"],
+            "gallery": self._ensure_vgg_face().list_enrolled(),
         }
 
-    def face_detect_live(self, b64: str, engine: str = "cuda") -> dict[str, Any]:
-        t0 = time.perf_counter()
+    def face_detect_live(self, b64: str, engine: str = "vggface2") -> dict[str, Any]:
         raw = base64.b64decode(b64.split(",")[-1])
+        if engine == "vggface2":
+            return self._ensure_vgg_face().detect_live(raw)
+
+        t0 = time.perf_counter()
         fw = fh = 0
         boxes: list[tuple[int, int, int, int]] = []
         try:
@@ -896,6 +971,7 @@ class GuiState:
             detected.append(
                 {
                     "box": list(box),
+                    "landmarks": [],
                     "match": best_name,
                     "sim": round(sim, 3),
                     "known": sim >= 0.65,
@@ -908,10 +984,41 @@ class GuiState:
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
 
+    @staticmethod
+    def _chw_to_b64_jpeg(img_chw: list[list[list[float]]]) -> str:
+        from PIL import Image
+
+        h, w = len(img_chw[0]), len(img_chw[0][0])
+        im = Image.new("RGB", (w, h))
+        px = im.load()
+        for r in range(h):
+            for c in range(w):
+                px[c, r] = (
+                    int(max(0, min(1, img_chw[0][r][c])) * 255),
+                    int(max(0, min(1, img_chw[1][r][c])) * 255),
+                    int(max(0, min(1, img_chw[2][r][c])) * 255),
+                )
+        up = im.resize((160, 160), Image.Resampling.BILINEAR)
+        buf = io.BytesIO()
+        up.save(buf, format="JPEG", quality=90)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
     def face_verify(self, body: dict[str, Any]) -> dict[str, Any]:
-        engine = body.get("engine", "scratch")
-        img_a, src_a = self._resolve_face_input(body.get("a", {"id": 0, "variant": 0}))
-        img_b, src_b = self._resolve_face_input(body.get("b", {"id": 0, "variant": 1}))
+        engine = body.get("engine", "vggface2")
+        spec_a = body.get("a", {})
+        spec_b = body.get("b", {})
+        if engine == "vggface2":
+            if not spec_a.get("b64") or not spec_b.get("b64"):
+                raise ValueError(
+                    "VGGFace2 compares real uploaded or camera photos. "
+                    "Upload/snap Face A & Face B (or switch engine for synthetic test)."
+                )
+            raw_a = base64.b64decode(spec_a["b64"].split(",")[-1])
+            raw_b = base64.b64decode(spec_b["b64"].split(",")[-1])
+            return self._ensure_vgg_face().verify_pair(raw_a, raw_b)
+
+        img_a, src_a = self._resolve_face_input(spec_a if spec_a else {"id": 0, "variant": 0})
+        img_b, src_b = self._resolve_face_input(spec_b if spec_b else {"id": 0, "variant": 1})
 
         embs, gallery = self._embed_with_engine([img_a, img_b], engine)
         emb_a, emb_b = embs[0], embs[1]
@@ -930,8 +1037,8 @@ class GuiState:
             "src_b": src_b,
             "match_a": {"name": best_a[0], "sim": round(cosine_similarity(emb_a, best_a[1]), 4)},
             "match_b": {"name": best_b[0], "sim": round(cosine_similarity(emb_b, best_b[1]), 4)},
-            "img_a": img_a,
-            "img_b": img_b,
+            "preview_a": self._chw_to_b64_jpeg(img_a),
+            "preview_b": self._chw_to_b64_jpeg(img_b),
             "emb_a": [round(v, 3) for v in emb_a],
             "emb_b": [round(v, 3) for v in emb_b],
         }
@@ -970,6 +1077,12 @@ def make_handler(state: GuiState):
                 from gpu_pipeline import get_gpu_status
 
                 self._send_json(get_gpu_status())
+            elif path == "/api/mnist/sample":
+                with state.lock:
+                    self._send_json(state.mnist_sample())
+            elif path == "/api/face/gallery":
+                with state.lock:
+                    self._send_json(state.face_gallery_list())
             else:
                 self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
@@ -990,6 +1103,10 @@ def make_handler(state: GuiState):
                         )
                     elif path == "/api/ocr/predict":
                         self._send_json(state.ocr_predict(body["pixels"]))
+                    elif path == "/api/mnist/train":
+                        self._send_json(state.mnist_train(int(body.get("epochs", 3))))
+                    elif path == "/api/mnist/predict":
+                        self._send_json(state.mnist_predict(body["pixels"]))
                     elif path == "/api/cnn/inspect":
                         self._send_json(
                             state.cnn_inspect(
@@ -999,6 +1116,8 @@ def make_handler(state: GuiState):
                                 int(body.get("dy", 0)),
                             )
                         )
+                    elif path == "/api/cnn/inspect_image":
+                        self._send_json(state.cnn_inspect_image(body["b64"]))
                     elif path == "/api/lstm/generate":
                         self._send_json(
                             state.lstm_generate(
@@ -1048,8 +1167,12 @@ def make_handler(state: GuiState):
                         )
                     elif path == "/api/face/detect_live":
                         self._send_json(
-                            state.face_detect_live(body["b64"], str(body.get("engine", "cuda")))
+                            state.face_detect_live(
+                                body["b64"], str(body.get("engine", "vggface2"))
+                            )
                         )
+                    elif path == "/api/face/gallery/remove":
+                        self._send_json(state.face_gallery_remove(str(body["name"])))
                     else:
                         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             except (KeyError, ValueError, json.JSONDecodeError) as exc:

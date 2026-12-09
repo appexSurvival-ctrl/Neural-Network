@@ -201,3 +201,18 @@ canvas {
 .cam-actions { display: flex; flex-direction: column; gap: 8px; }
 .enroll-row { display: flex; gap: 6px; }
 .enroll-row input { flex: 1; min-width: 80px; }
+
+.face-preview {
+  width: 160px; height: 160px; object-fit: cover; border-radius: 10px;
+  border: 1px solid var(--border); background: #020617;
+}
+.gallery-row {
+  display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px;
+  min-height: 44px;
+}
+.gal-chip {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+  background: #0f172a; border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
+}
+.gal-chip img { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; }
+.gal-chip button { padding: 3px 6px; font-size: 11px; }

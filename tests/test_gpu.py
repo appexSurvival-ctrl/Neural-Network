@@ -1,10 +1,15 @@
-"""Unit tests for NVIDIA RTX CUDA GPU acceleration and FacePipelineCUDA."""
+"""Unit tests for NVIDIA RTX CUDA GPU acceleration, RealMnistCUDA, and VGGFace2."""
 
 from __future__ import annotations
 
+import io
+from pathlib import Path
+import tempfile
 import unittest
 
-from gpu_pipeline import FacePipelineCUDA, benchmark_cuda_vs_cpu, get_gpu_status
+from PIL import Image
+
+from gpu_pipeline import FacePipelineCUDA, RealMnistCUDA, benchmark_cuda_vs_cpu, get_gpu_status
 
 
 class TestGpuPipeline(unittest.TestCase):
@@ -23,6 +28,32 @@ class TestGpuPipeline(unittest.TestCase):
         self.assertGreater(stats["mean_same_sim"], stats["mean_diff_sim"] + 0.3)
         if get_gpu_status()["available"]:
             self.assertEqual(stats["device"], "cuda:0")
+
+    def test_real_mnist_cuda_model_forward(self) -> None:
+        mnist = RealMnistCUDA()
+        mnist.trained = True  # Skip network download in CI if cache absent; test CUDA forward
+        out = mnist.predict_28x28([0.0] * 784)
+        self.assertIn(out["pred"], range(10))
+        self.assertAlmostEqual(sum(out["probs"]), 1.0, places=3)
+
+    def test_vggface2_when_available(self) -> None:
+        try:
+            import facenet_pytorch  # noqa: F401
+        except ImportError:
+            self.skipTest("facenet_pytorch not installed")
+        from gpu_pipeline import FaceNetVGGFace2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vgg = FaceNetVGGFace2(gallery_path=Path(tmp) / "gal.json")
+            buf = io.BytesIO()
+            Image.new("RGB", (180, 180), color=(190, 150, 120)).save(buf, format="JPEG")
+            raw = buf.getvalue()
+            enr = vgg.enroll("Tester", raw)
+            self.assertEqual(enr["enrolled"], "Tester")
+            self.assertTrue(enr["preview"].startswith("data:image/jpeg;base64,"))
+            res = vgg.verify_pair(raw, raw)
+            self.assertGreater(res["similarity"], 0.99)
+            self.assertTrue(res["same_person"])
 
 
 if __name__ == "__main__":

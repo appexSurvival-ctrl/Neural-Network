@@ -98,36 +98,46 @@
       </aside>
     </section>
 
-    <!-- TAB 2: OCR CANVAS + CROSS-LANGUAGE PORTABILITY -->
+    <!-- TAB 2: OCR CANVAS (REAL 28x28 MNIST RTX 5050 + 8x8 PY<->JS PORTABILITY) -->
     <section id="tab-ocr" class="panel-grid two-col">
       <div class="card">
-        <h2>Draw a Digit (0–9)</h2>
-        <p class="muted">Paint on the 8×8 grid. Inference runs simultaneously in Python <code>nn_scratch</code> and pure Browser JavaScript using exported JSON weights.</p>
+        <div class="split-head">
+          <div>
+            <h2>Draw a Digit (0–9)</h2>
+            <p class="muted">Train on 60,000 real MNIST digits on RTX 5050 (28×28), or test 8×8 Python ↔ JS portability.</p>
+          </div>
+          <select id="ocr-mode">
+            <option value="mnist28" selected>Real MNIST 28×28 (RTX 5050)</option>
+            <option value="scratch8">8×8 Cross-Lang (Py ↔ JS)</option>
+          </select>
+        </div>
         <div class="ocr-stage">
-          <canvas id="ocr-canvas" width="320" height="320"></canvas>
+          <canvas id="ocr-canvas" width="336" height="336"></canvas>
         </div>
         <div class="btn-row">
           <button id="ocr-predict" class="primary">Predict Now</button>
-          <button id="ocr-sample">Load Val Sample</button>
+          <button id="ocr-sample">Load Real Test Digit</button>
+          <button id="ocr-train-mnist">Train 60k MNIST (GPU)</button>
           <button id="ocr-clear">Clear</button>
         </div>
+        <div id="ocr-mnist-status" class="muted" style="margin-top:8px;">Ready — click "Load Real Test Digit" or draw!</div>
       </div>
 
       <div class="card">
         <div class="split-head">
           <div>
-            <h2>Cross-Language Inference</h2>
-            <p class="muted">Python Backend vs Browser JS (Zero-Dependency Portability)</p>
+            <h2>Digit Classification Output</h2>
+            <p class="muted" id="ocr-subtitle">RTX 5050 CNN trained on 60,000 real human handwritten digits</p>
           </div>
-          <div class="badge" id="ocr-delta">Max Δ: —</div>
+          <div class="badge" id="ocr-delta">Mode: 28×28 GPU</div>
         </div>
         <div class="pred-hero">
           <div>
-            <span class="muted">Python Prediction</span>
+            <span class="muted">Primary Prediction</span>
             <strong id="ocr-py-pred">—</strong>
           </div>
           <div>
-            <span class="muted">Browser JS Prediction</span>
+            <span class="muted" id="ocr-right-label">Device / JS Match</span>
             <strong id="ocr-js-pred">—</strong>
           </div>
         </div>
@@ -138,15 +148,18 @@
     <!-- TAB 3: CNN FILTER X-RAY -->
     <section id="tab-cnn" class="panel-grid two-col">
       <div class="card">
-        <h2>Traffic Sign Input (16×16 RGB)</h2>
+        <h2>CNN Visual Input &amp; Real Photo Upload</h2>
         <div class="controls-inline">
-          <label>Sign Class
+          <label>Preset Sign
             <select id="cnn-cls">
               <option value="0">STOP (Red Octagon)</option>
               <option value="1">YIELD (Yellow Triangle)</option>
               <option value="2">SPEED LIMIT (Ring)</option>
               <option value="3">TURN RIGHT (Chevron)</option>
             </select>
+          </label>
+          <label>Upload Any Real Photo
+            <input id="cnn-upload" type="file" accept="image/*" />
           </label>
           <label>Noise: <span id="cnn-noise-val">0.06</span>
             <input id="cnn-noise" type="range" min="0" max="0.35" step="0.02" value="0.06" />
@@ -296,18 +309,19 @@
       </div>
     </section>
 
-    <!-- TAB 7: FACE RECOGNITION PIPELINE (SCRATCH + TENSORFLOW + OPENCV + LIVE CAM) -->
+    <!-- TAB 7: FACE RECOGNITION PIPELINE (VGGFace2 160x160 MTCNN + SCRATCH + TF + LIVE CAM) -->
     <section id="tab-face" class="panel-grid two-col">
       <div class="card">
         <div class="split-head">
           <div>
-            <h2>Live Camera &amp; Face Verification</h2>
-            <p class="muted">Allow browser camera access for live OpenCV face detection, or upload/pick portraits below.</p>
+            <h2>Live Camera &amp; Face Recognition</h2>
+            <p class="muted">Full-resolution 160×160 MTCNN alignment + 512-D VGGFace2 embeddings on RTX 5050 CUDA.</p>
           </div>
           <select id="face-engine">
-            <option value="cuda">Engine: RTX CUDA GPU (PyTorch)</option>
-            <option value="scratch">Engine: nn_scratch (Pure Python)</option>
-            <option value="tensorflow">Engine: TensorFlow 2 + OpenCV</option>
+            <option value="vggface2" selected>VGGFace2 512-D + MTCNN (RTX 5050)</option>
+            <option value="cuda">Custom CNN (PyTorch CUDA)</option>
+            <option value="scratch">Pure Python (nn_scratch)</option>
+            <option value="tensorflow">TensorFlow 2 + OpenCV</option>
           </select>
         </div>
 
@@ -320,7 +334,7 @@
             <button id="cam-enable" class="primary">Enable Camera</button>
             <button id="cam-live">Live Detect: OFF</button>
             <div class="enroll-row">
-              <input id="cam-enroll-name" type="text" value="Harsh" placeholder="Your Name" />
+              <input id="cam-enroll-name" type="text" value="Harsh" placeholder="Person Name" />
               <button id="cam-enroll">Enroll Live Face</button>
             </div>
             <div class="btn-row">
@@ -334,40 +348,40 @@
         <div class="face-pair">
           <div class="face-slot">
             <h3>Face A</h3>
-            <canvas id="face-canvas-a" width="144" height="144"></canvas>
-            <select id="face-id-a">
-              <option value="0">Alice</option><option value="1">Bob</option>
-              <option value="2">Clara</option><option value="3">David</option>
-              <option value="4">Elena</option>
-            </select>
+            <img id="face-img-a" class="face-preview" alt="Face A" />
             <input id="face-upload-a" type="file" accept="image/*" />
-            <span id="face-src-a" class="muted">—</span>
+            <select id="face-id-a" style="display:none;">
+              <option value="0">Synthetic ID 0</option><option value="1">Synthetic ID 1</option>
+              <option value="2">Synthetic ID 2</option><option value="3">Synthetic ID 3</option>
+              <option value="4">Synthetic ID 4</option>
+            </select>
+            <span id="face-src-a" class="muted">Upload photo or snap camera</span>
           </div>
 
           <div class="face-slot">
             <h3>Face B</h3>
-            <canvas id="face-canvas-b" width="144" height="144"></canvas>
-            <select id="face-id-b">
-              <option value="0" selected>Alice (Diff Pose)</option><option value="1">Bob</option>
-              <option value="2">Clara</option><option value="3">David</option>
-              <option value="4">Elena</option>
-            </select>
+            <img id="face-img-b" class="face-preview" alt="Face B" />
             <input id="face-upload-b" type="file" accept="image/*" />
-            <span id="face-src-b" class="muted">—</span>
+            <select id="face-id-b" style="display:none;">
+              <option value="0">Synthetic ID 0</option><option value="1">Synthetic ID 1</option>
+              <option value="2">Synthetic ID 2</option><option value="3">Synthetic ID 3</option>
+              <option value="4">Synthetic ID 4</option>
+            </select>
+            <span id="face-src-b" class="muted">Upload photo or snap camera</span>
           </div>
         </div>
 
         <div class="btn-row">
           <button id="face-verify" class="primary">Verify Face Pair</button>
-          <button id="face-clear-uploads">Use Synthetic Portraits</button>
+          <button id="face-clear-uploads">Clear Photos</button>
         </div>
       </div>
 
       <div class="card">
         <div class="split-head">
           <div>
-            <h2>Embedding Similarity &amp; Benchmark</h2>
-            <p class="muted">16-D L2-normalized Siamese embeddings trained with Cosine Contrastive Loss.</p>
+            <h2>512-D Embedding Similarity &amp; Gallery</h2>
+            <p class="muted">Real human portraits aligned at 160×160 with 5-point landmarks &amp; persistent disk gallery.</p>
           </div>
           <div class="badge" id="face-verdict">—</div>
         </div>
@@ -383,13 +397,15 @@
           </div>
         </div>
 
-        <div id="face-matches" class="bench-box">Click "Verify Face Pair" to compare embeddings.</div>
-        <h3>16-D Embedding Comparison (Cyan: A, Rose: B)</h3>
-        <canvas id="face-emb-chart" width="460" height="120"></canvas>
+        <div id="face-matches" class="bench-box">Enroll your face via camera/upload or compare two real photos.</div>
+        <h3>Enrolled Identities (Saved on Disk)</h3>
+        <div id="face-gallery" class="gallery-row"></div>
+        <h3>Embedding Vector Preview (Cyan: A, Rose: B)</h3>
+        <canvas id="face-emb-chart" width="460" height="110"></canvas>
         <div class="btn-row">
-          <button id="face-train-both">Train &amp; Benchmark Scratch vs TF vs RTX CUDA</button>
+          <button id="face-train-both">Benchmark: Scratch vs TF vs RTX CUDA</button>
         </div>
-        <div id="face-bench" class="bench-box">Trains pure-Python <code>FaceEncoderScratch</code>, <code>TensorFlow 2</code>, and <code>RTX CUDA GPU</code> side-by-side.</div>
+        <div id="face-bench" class="bench-box">Optional educational benchmark of custom CNNs trained from scratch.</div>
       </div>
     </section>
   </main>

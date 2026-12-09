@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
-# Silence noisy TF oneDNN/INFO logs during interactive runs
+# Silence noisy TF oneDNN/INFO logs and guard inaccessible user ~/.keras in restricted envs
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+if "KERAS_HOME" not in os.environ:
+    _user_keras = Path.home() / ".keras" / "keras.json"
+    if _user_keras.exists():
+        try:
+            _user_keras.read_bytes()
+        except OSError:
+            os.environ["KERAS_HOME"] = str(
+                Path(__file__).resolve().parents[1] / "outputs" / ".keras"
+            )
 
 from nn_scratch.face import make_synthetic_faces  # noqa: E402
 

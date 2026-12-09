@@ -131,6 +131,16 @@ class TestWebGuiServer(unittest.TestCase):
         self.assertEqual(det["frame_h"], 48)
         self.assertIsInstance(det["faces"], list)
 
+        gal = json.loads(self._get("/api/face/gallery").decode("utf-8"))
+        self.assertIn("enrolled", gal)
+
+        img_cnn = self._post("/api/cnn/inspect_image", {"b64": b64_img})
+        self.assertEqual(img_cnn["true_name"], "Uploaded Image")
+        self.assertEqual(len(img_cnn["feature_maps"]), 6)
+
+        # Clean up test entry from persisted gallery if VGGFace2 was initialized
+        self._post("/api/face/gallery/remove", {"name": "LiveTester"})
+
     def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
         weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))
         self.assertEqual(len(weights["layers"]), 3)
