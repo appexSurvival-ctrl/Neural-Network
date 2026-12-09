@@ -31,7 +31,16 @@ A complete, from-scratch neural network engine & interactive studio covering **S
 
 ## Running Locally
 
-### Launch Interactive 7-Tab Studio
+### Launch Mega-Project (Neural Network Studio over Raw-Socket HTTP/1.1 Server)
+```powershell
+python mega_app.py --mode selector --port 8765 --rate-limit 60
+# Optional auth & HTTPS:
+python mega_app.py --auth-token mysecret --tls-cert cert.pem --tls-key key.pem
+```
+- **7-Tab Neural Network + Live Webcam Studio**: `http://127.0.0.1:8765/`
+- **Raw-Socket HTTP/1.1 Inspector & WebSocket Telemetry**: `http://127.0.0.1:8765/dashboard` (`ws://.../ws`)
+
+### Launch Interactive 7-Tab Studio (Standard)
 ```powershell
 python app.py
 # Or via Docker:
