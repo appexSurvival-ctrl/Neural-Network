@@ -27,7 +27,11 @@ def preprocess_face_bytes(
     raw_bytes: bytes, size: int = 24, box: tuple[int, int, int, int] | None = None
 ) -> list[list[list[float]]]:
     """Decode image bytes, optionally crop to (x, y, w, h), resize, and return (3, H, W)."""
-    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    if len(raw_bytes) > 16 * 1024 * 1024:
+        raise ValueError("Image payload exceeds 16 MB limit")
+    Image.MAX_IMAGE_PIXELS = 25_000_000
+    with Image.open(io.BytesIO(raw_bytes)) as opened:
+        img = opened.convert("RGB")
     if box is not None:
         x, y, w, h = box
         img = img.crop((x, y, x + w, y + h))

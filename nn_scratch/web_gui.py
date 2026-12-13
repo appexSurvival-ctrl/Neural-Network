@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import csv
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,32 @@ _STATIC_DIR = Path(__file__).resolve().parent / "gui_static"
 _SIGN_NAMES = ["STOP", "YIELD", "SPEED_LIMIT", "TURN_RIGHT"]
 _NOTES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"]
 _FREQS = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25]
+_MAX_REQUEST_BYTES = 16 * 1024 * 1024
+_CSP_POLICY = (
+    "default-src 'self'; img-src 'self' data: blob:; "
+    "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+    "connect-src 'self'; media-src 'self' blob:"
+)
+
+
+class _PayloadTooLargeError(Exception):
+    """Raised when an HTTP JSON payload exceeds _MAX_REQUEST_BYTES."""
+
+
+def _decode_b64_bytes(b64_str: str) -> bytes:
+    """Decode base64 data URI payloads while enforcing size bounds."""
+    if not isinstance(b64_str, str) or not b64_str.strip():
+        raise ValueError("Empty image payload")
+    payload = b64_str.split(",")[-1]
+    if len(payload) > (_MAX_REQUEST_BYTES * 4) // 3 + 16:
+        raise ValueError("Encoded image exceeds 16 MB limit")
+    try:
+        raw = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Invalid base64 image payload") from exc
+    if not raw:
+        raise ValueError("Decoded image payload is empty")
+    return raw
 
 
 def _make_traffic_sign(cls: int, noise: float, dx: int, dy: int, seed: int = 7):
@@ -754,7 +781,7 @@ class GuiState:
         return self._ensure_mnist_gpu().sample_28x28()
 
     def cnn_inspect_image(self, b64: str) -> dict[str, Any]:
-        raw = base64.b64decode(b64.split(",")[-1])
+        raw = _decode_b64_bytes(b64)
         img = preprocess_face_bytes(raw, size=16)
         model = self._ensure_cnn()
         with no_grad():
@@ -874,7 +901,7 @@ class GuiState:
 
     def _resolve_face_input(self, spec: dict[str, Any]) -> tuple[list[list[list[float]]], str]:
         if spec.get("b64"):
-            raw = base64.b64decode(spec["b64"].split(",")[-1])
+            raw = _decode_b64_bytes(spec["b64"])
             bbox = None
             source = "Center Crop"
             try:
@@ -928,8 +955,10 @@ class GuiState:
         return embs, gallery
 
     def face_enroll(self, name: str, b64: str) -> dict[str, Any]:
-        clean_name = name.strip() or "You"
-        raw = base64.b64decode(b64.split(",")[-1])
+        clean_name = "".join(ch for ch in name.strip() if ch.isprintable())[:48] or "Identity"
+        if clean_name not in self.custom_faces and len(self.custom_faces) >= 100:
+            raise ValueError("Enrolled gallery limit reached (max 100 identities)")
+        raw = _decode_b64_bytes(b64)
         vgg = self._try_vgg_face()
 
         bbox = None
@@ -960,7 +989,7 @@ class GuiState:
         }
 
     def face_detect_live(self, b64: str, engine: str = "vggface2") -> dict[str, Any]:
-        raw = base64.b64decode(b64.split(",")[-1])
+        raw = _decode_b64_bytes(b64)
         if engine == "vggface2":
             vgg = self._try_vgg_face()
             if vgg is not None:
@@ -1040,8 +1069,8 @@ class GuiState:
                         "VGGFace2 compares real uploaded or camera photos. "
                         "Upload/snap Face A & Face B (or switch engine for synthetic test)."
                     )
-                raw_a = base64.b64decode(spec_a["b64"].split(",")[-1])
-                raw_b = base64.b64decode(spec_b["b64"].split(",")[-1])
+                raw_a = _decode_b64_bytes(spec_a["b64"])
+                raw_b = _decode_b64_bytes(spec_b["b64"])
                 return vgg.verify_pair(raw_a, raw_b)
             engine = "cuda"
 
@@ -1077,16 +1106,42 @@ def make_handler(state: GuiState):
         def log_message(self, format: str, *args: object) -> None:
             return
 
+        def _write_security_headers(self, is_html: bool = False) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if is_html:
+                self.send_header("Permissions-Policy", "camera=(self)")
+                self.send_header("Content-Security-Policy", _CSP_POLICY)
+
+        def _is_same_origin(self) -> bool:
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            host = self.headers.get("Host", "")
+            return bool(host) and urlparse(origin).netloc == host
+
         def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            self._write_security_headers()
             self.end_headers()
             self.wfile.write(raw)
 
         def _read_json(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length", "0"))
+            raw_len = self.headers.get("Content-Length", "0")
+            try:
+                length = int(raw_len)
+            except ValueError as exc:
+                raise ValueError("Invalid Content-Length header") from exc
+            if length < 0:
+                raise ValueError("Negative Content-Length header")
+            if length > _MAX_REQUEST_BYTES:
+                raise _PayloadTooLargeError(
+                    f"Request body exceeds {_MAX_REQUEST_BYTES // (1024 * 1024)} MB limit"
+                )
             body = self.rfile.read(length) if length > 0 else b"{}"
             return json.loads(body.decode("utf-8"))
 
@@ -1115,6 +1170,12 @@ def make_handler(state: GuiState):
                 self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:
+            if not self._is_same_origin():
+                self._send_json(
+                    {"error": "Cross-origin request rejected"},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return
             path = urlparse(self.path).path
             try:
                 body = self._read_json()
@@ -1203,8 +1264,15 @@ def make_handler(state: GuiState):
                         self._send_json(state.face_gallery_remove(str(body["name"])))
                     else:
                         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
+            except _PayloadTooLargeError as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             except (KeyError, ValueError, json.JSONDecodeError) as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            except Exception:
+                self._send_json(
+                    {"error": "Internal processing error"},
+                    status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
 
         def _serve_file(self, file_path: Path, content_type: str) -> None:
             if not file_path.exists():
@@ -1214,7 +1282,7 @@ def make_handler(state: GuiState):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Permissions-Policy", "camera=(self)")
+            self._write_security_headers(is_html=content_type.startswith("text/html"))
             self.end_headers()
             self.wfile.write(data)
 

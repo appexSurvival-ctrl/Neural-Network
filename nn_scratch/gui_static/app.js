@@ -21,6 +21,19 @@ function escapeHtml(str) {
   }[ch]));
 }
 
+function safeImgSrc(src) {
+  const s = String(src || "");
+  if (
+    s.startsWith("data:image/jpeg;base64,") ||
+    s.startsWith("data:image/png;base64,") ||
+    s.startsWith("data:image/webp;base64,") ||
+    s.startsWith("blob:")
+  ) {
+    return s;
+  }
+  return "";
+}
+
 async function apiPost(url, payload) {
   const res = await fetch(url, {
     method: "POST",
@@ -840,10 +853,11 @@ function renderEnrolledGallery(items) {
   }
   row.innerHTML = "";
   items.forEach((item) => {
+    const safePrev = safeImgSrc(item.preview);
     const chip = document.createElement("div");
     chip.className = "gal-chip";
     const img = document.createElement("img");
-    img.src = item.preview;
+    if (safePrev) img.src = safePrev;
     img.alt = item.name;
     const lbl = document.createElement("strong");
     lbl.textContent = item.name;
@@ -851,12 +865,12 @@ function renderEnrolledGallery(items) {
     btnA.type = "button";
     btnA.textContent = "A";
     btnA.title = "Assign to Face A";
-    btnA.onclick = () => { faceUploadA = item.preview; document.getElementById("face-img-a").src = item.preview; if (faceUploadB) verifyFaces(); };
+    btnA.onclick = () => { if (!safePrev) return; faceUploadA = safePrev; document.getElementById("face-img-a").src = safePrev; if (faceUploadB) verifyFaces(); };
     const btnB = document.createElement("button");
     btnB.type = "button";
     btnB.textContent = "B";
     btnB.title = "Assign to Face B";
-    btnB.onclick = () => { faceUploadB = item.preview; document.getElementById("face-img-b").src = item.preview; if (faceUploadA) verifyFaces(); };
+    btnB.onclick = () => { if (!safePrev) return; faceUploadB = safePrev; document.getElementById("face-img-b").src = safePrev; if (faceUploadA) verifyFaces(); };
     const del = document.createElement("button");
     del.type = "button";
     del.textContent = "Remove";
@@ -898,8 +912,10 @@ async function verifyFaces() {
   const specB = faceUploadB ? { b64: faceUploadB } : { id: Number(document.getElementById("face-id-b").value), variant: 2 };
   try {
     const res = await apiPost("/api/face/verify", { engine, a: specA, b: specB });
-    document.getElementById("face-img-a").src = res.preview_a;
-    document.getElementById("face-img-b").src = res.preview_b;
+    const prevA = safeImgSrc(res.preview_a);
+    const prevB = safeImgSrc(res.preview_b);
+    if (prevA) document.getElementById("face-img-a").src = prevA;
+    if (prevB) document.getElementById("face-img-b").src = prevB;
     document.getElementById("face-src-a").textContent = res.src_a;
     document.getElementById("face-src-b").textContent = res.src_b;
     document.getElementById("face-sim").textContent = res.similarity.toFixed(3);

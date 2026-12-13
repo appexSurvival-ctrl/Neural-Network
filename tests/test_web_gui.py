@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from nn_scratch.web_gui import create_server
@@ -168,6 +169,35 @@ class TestWebGuiServer(unittest.TestCase):
 
         bench = self._post("/api/benchmark", {})
         self.assertGreater(bench["speedup"], 1.0)
+
+    def test_security_headers_origin_check_and_size_cap(self) -> None:
+        with urlopen(f"http://127.0.0.1:{self.port}/") as resp:
+            self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(resp.headers.get("X-Frame-Options"), "SAMEORIGIN")
+            self.assertIn("script-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+
+        req_csrf = Request(
+            f"http://127.0.0.1:{self.port}/api/lab/step",
+            data=b'{"epochs": 1}',
+            headers={"Content-Type": "application/json", "Origin": "https://untrusted.example"},
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_csrf)
+        self.assertEqual(ctx.exception.code, 403)
+        ctx.exception.close()
+
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.putrequest("POST", "/api/lab/step")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(20 * 1024 * 1024))
+        conn.endheaders()
+        r = conn.getresponse()
+        r.read()
+        self.assertEqual(r.status, 413)
+        conn.close()
 
 
 if __name__ == "__main__":
