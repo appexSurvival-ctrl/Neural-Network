@@ -100,7 +100,13 @@ class FaceNetVGGFace2:
         self, raw_bytes: bytes
     ) -> tuple[list[float], str, tuple[int, int, list[dict[str, Any]]]]:
         """Detect face via MTCNN, align to 160x160, embed to 512-D, return preview & detections."""
-        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        if len(raw_bytes) > 16 * 1024 * 1024:
+            raise ValueError("Image payload exceeds 16 MB limit")
+        Image.MAX_IMAGE_PIXELS = 25_000_000
+        with Image.open(io.BytesIO(raw_bytes)) as opened:
+            img = opened.convert("RGB")
+        if max(img.size) > 1920:
+            img.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
         boxes, probs, landmarks = self.mtcnn.detect(img, landmarks=True)
         detections: list[dict[str, Any]] = []
 
@@ -137,11 +143,14 @@ class FaceNetVGGFace2:
         return emb, _pil_to_b64_jpeg(crop, 160), (img.width, img.height, [])
 
     def enroll(self, name: str, raw_bytes: bytes) -> dict[str, Any]:
+        clean = "".join(ch for ch in name.strip() if ch.isprintable())[:48] or "Identity"
+        if clean not in self.gallery and len(self.gallery) >= 100:
+            raise ValueError("Enrolled gallery limit reached (max 100 identities)")
         emb, crop_b64, (_, _, dets) = self.embed_image_bytes(raw_bytes)
-        self.gallery[name] = {"emb": emb, "preview": crop_b64}
+        self.gallery[clean] = {"emb": emb, "preview": crop_b64}
         self._save_gallery()
         return {
-            "enrolled": name,
+            "enrolled": clean,
             "detected_face_box": dets[0]["box"] if dets else None,
             "total_identities": len(self.gallery),
             "preview": crop_b64,
