@@ -1,4 +1,4 @@
-"""Integration tests for the Mega-Project (Raw-Socket HTTP Server + Neural Network Studio)."""
+"""Integration tests for the custom raw-socket HTTP server and workbench router."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class TestMegaServer(unittest.TestCase):
             self.assertEqual(r1.status, 200)
             self.assertEqual(r1.getheader("Content-Encoding"), "gzip")
             self.assertEqual(r1.getheader("Permissions-Policy"), "camera=(self)")
-            self.assertIn("GlassBox NN Studio", body1)
+            self.assertIn("nn-scratch", body1)
 
             # 2) Same TCP socket: Neural Network GPU check
             conn.request("GET", "/api/gpu", headers={"Connection": "keep-alive"})

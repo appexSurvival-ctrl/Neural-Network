@@ -1,0 +1,4 @@
+-r requirements.txt
+torch>=2.7
+torchvision>=0.22
+facenet-pytorch>=2.6.0

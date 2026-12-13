@@ -137,7 +137,7 @@ def export_mlp_code(
     scaler_mean: Sequence[float] | None = None,
     scaler_std: Sequence[float] | None = None,
 ) -> str:
-    """Compile a trained MLP into standalone zero-dependency inference source code."""
+    """Compile a trained MLP into standalone inference source code."""
     spec = _extract_mlp_spec(model)
     lang_key = lang.lower()
     has_scaler = scaler_mean is not None and scaler_std is not None
@@ -229,7 +229,7 @@ def export_mlp_code(
     if lang_key in ("csharp", "rust"):
         linear_ops = [op for op in spec if op["type"] == "linear"]
         lines = [
-            f"// Exported zero-dependency {lang_key.upper()} weights "
+            f"// Exported {lang_key.upper()} weights "
             f"({len(linear_ops)} Linear layers)"
         ]
         for idx, op in enumerate(linear_ops):

@@ -1,4 +1,4 @@
-"""Mega-Project Launcher: Neural Network Studio served over raw-socket HTTP-Server-from-SCRATCH."""
+"""Workbench launcher served over the custom raw-socket HTTP/1.1 engine."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _json_response(payload: dict, status: int = 200, is_head: bool = False) -> H
 
 
 def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpResponseData]]:
-    """Plug all Neural Network & Face AI routes into raw-socket HttpServer."""
+    """Attach nn_scratch workbench routes to the raw-socket HttpServer."""
 
     def router(req: HttpRequest) -> Optional[HttpResponseData]:
         path = req.target.split("?", 1)[0]
@@ -179,7 +179,7 @@ def create_mega_server(
     tls_cert: Optional[str] = None,
     tls_key: Optional[str] = None,
 ) -> HttpServer:
-    """Create raw-socket HttpServer serving the full Neural Network & Face AI Studio."""
+    """Create raw-socket HttpServer serving the nn-scratch workbench and HTTP engine."""
     state = GuiState()
     return HttpServer(
         host=host,
@@ -195,7 +195,7 @@ def create_mega_server(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Mega-Project: Neural Network Studio + Raw-Socket HTTP/1.1 Server"
+        description="Launch nn-scratch workbench over the custom HTTP/1.1 engine"
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
@@ -219,7 +219,7 @@ def main() -> None:
     actual_port = srv.start()
     scheme = "https" if args.tls_cert and args.tls_key else "http"
     url = f"{scheme}://{args.host}:{actual_port}"
-    print(f"Mega Neural Server ({args.mode} mode) listening at {url}")
+    print(f"nn-scratch HTTP server ({args.mode} mode) listening at {url}")
     print(f"HTTP Inspector UI: {url}/dashboard | WebSocket: ws://{args.host}:{actual_port}/ws")
     if not args.no_browser:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
@@ -228,7 +228,7 @@ def main() -> None:
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\nStopping Mega Neural Server.")
+        print("\nStopping nn-scratch HTTP server.")
     finally:
         srv.stop()
 

@@ -1,4 +1,4 @@
-"""Zero-dependency Siamese CNN Face Embedding & Verification pipeline in nn_scratch."""
+"""Siamese CNN Face Embedding & Verification pipeline in nn_scratch."""
 
 from __future__ import annotations
 

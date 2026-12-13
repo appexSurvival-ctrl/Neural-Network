@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nn-scratch"
 version = "0.2.0"
-description = "Zero-dependency pure-Python autograd, CNN, LSTM, and Transformer engine + 7-language implementations"
+description = "From-scratch autograd, CNN, LSTM, and Transformer library with CUDA/TensorFlow benchmarks and multi-language implementations."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -13,10 +13,10 @@ dependencies = []
 [project.optional-dependencies]
 viz = ["pillow>=10.0"]
 face = ["tensorflow>=2.18", "opencv-python-headless>=4.10,<5.0"]
-gpu = ["torch>=2.7"]
+gpu = ["torch>=2.7", "torchvision>=0.22", "facenet-pytorch>=2.6.0"]
 
 [project.scripts]
-glassbox-nn = "app:main"
+nn-workbench = "app:main"
 
 [tool.setuptools.packages.find]
 include = ["nn_scratch*", "tensorflow_pipeline*", "gpu_pipeline*"]
