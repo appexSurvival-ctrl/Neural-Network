@@ -1,10 +1,25 @@
 "use strict";
 
 const PALETTE = [
-  [59, 130, 246],
-  [244, 63, 94],
-  [16, 185, 129],
+  [29, 78, 216],
+  [185, 28, 28],
+  [21, 128, 61],
 ];
+
+function cssVar(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
+}
 
 async function apiPost(url, payload) {
   const res = await fetch(url, {
@@ -16,6 +31,45 @@ async function apiPost(url, payload) {
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
+
+async function withBusy(btn, busyText, fn, statusEl) {
+  const orig = btn.textContent;
+  btn.disabled = true;
+  if (busyText) btn.textContent = busyText;
+  if (statusEl) statusEl.classList.remove("error");
+  try {
+    return await fn();
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Error: ${err.message}`;
+      statusEl.classList.add("error");
+    }
+    return null;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+// --- Theme Switcher ---
+const themeBtn = document.getElementById("theme-toggle");
+function applyTheme(theme) {
+  if (theme === "dark") {
+    document.documentElement.setAttribute("data-theme", "dark");
+    themeBtn.textContent = "Light theme";
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+    themeBtn.textContent = "Dark theme";
+  }
+  localStorage.setItem("nn_workbench_theme", theme);
+  if (labState) renderLab(labState);
+  if (ocrInitialized) renderOcrGrid();
+}
+
+themeBtn.addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  applyTheme(next);
+});
 
 // --- Navigation Tabs ---
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -30,7 +84,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
   });
 });
 
-// ================= TAB 1: BOUNDARY LAB =================
+// ================= TAB 1: CLASSIFIER =================
 let labRunning = false;
 let labInFlight = false;
 let labState = null;
@@ -65,6 +119,7 @@ function renderLab(snap) {
   document.getElementById("m-gn").textContent = snap.grad_norm.toFixed(2);
   document.getElementById("m-params").textContent = snap.params;
 
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   const res = snap.res;
   const nc = snap.n_classes;
   const off = document.createElement("canvas");
@@ -81,9 +136,15 @@ function renderLab(snap) {
       b += PALETTE[c][2] * p;
     }
     const idx = i * 4;
-    imgData.data[idx] = Math.round(r * 0.55 + 14);
-    imgData.data[idx + 1] = Math.round(g * 0.55 + 20);
-    imgData.data[idx + 2] = Math.round(b * 0.55 + 32);
+    if (isDark) {
+      imgData.data[idx] = Math.round(r * 0.45 + 19);
+      imgData.data[idx + 1] = Math.round(g * 0.45 + 21);
+      imgData.data[idx + 2] = Math.round(b * 0.45 + 25);
+    } else {
+      imgData.data[idx] = Math.round(255 - (255 - r) * 0.28);
+      imgData.data[idx + 1] = Math.round(255 - (255 - g) * 0.28);
+      imgData.data[idx + 2] = Math.round(255 - (255 - b) * 0.28);
+    }
     imgData.data[idx + 3] = 255;
   }
   octx.putImageData(imgData, 0, 0);
@@ -99,16 +160,16 @@ function renderLab(snap) {
     const py = ((ymax - wy) / (ymax - ymin)) * H;
     const col = PALETTE[cls % PALETTE.length];
     labCtx.beginPath();
-    labCtx.arc(px, py, 5, 0, Math.PI * 2);
+    labCtx.arc(px, py, 4.8, 0, Math.PI * 2);
     labCtx.fillStyle = `rgb(${col[0]}, ${col[1]}, ${col[2]})`;
     labCtx.fill();
-    labCtx.lineWidth = 1.6;
-    labCtx.strokeStyle = "#ffffff";
+    labCtx.lineWidth = 1.5;
+    labCtx.strokeStyle = isDark ? "#eceef2" : "#ffffff";
     labCtx.stroke();
   }
 
   drawLabChart();
-  drawWeightXray(snap.layer_weights);
+  drawWeightGraph(snap.layer_weights);
   renderGradHealth(snap.grad_health || []);
 }
 
@@ -121,9 +182,9 @@ function renderGradHealth(health) {
   box.innerHTML = health
     .filter((h) => h.name.includes("weight"))
     .map(
-      (h) => `<div class="health-item ${h.status}" title="${h.advice}">
-        <span>${h.name.replace("net.layers.", "L")}</span>
-        <strong>${h.status.toUpperCase()} (${h.norm.toFixed(3)})</strong>
+      (h) => `<div class="health-item ${escapeHtml(h.status)}" title="${escapeHtml(h.advice)}">
+        <span>${escapeHtml(h.name.replace("net.layers.", "L"))}</span>
+        <strong>${escapeHtml(h.status.toUpperCase())} (${h.norm.toFixed(3)})</strong>
       </div>`
     )
     .join("");
@@ -137,11 +198,13 @@ function drawLabChart() {
   const losses = labHistory.map((h) => h.train_loss);
   const accs = labHistory.map((h) => h.val_acc);
   const maxL = Math.max(1.0, ...losses);
+  const colLoss = cssVar("--accent", "#1d4ed8");
+  const colAcc = cssVar("--ok", "#15803d");
 
   const drawLine = (vals, minV, maxV, color) => {
     ctx.beginPath();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2;
     vals.forEach((v, i) => {
       const x = 12 + (i / (vals.length - 1)) * (c.width - 24);
       const y = c.height - 14 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (c.height - 32);
@@ -150,21 +213,23 @@ function drawLabChart() {
     });
     ctx.stroke();
   };
-  drawLine(losses, 0, maxL, "#38bdf8");
-  drawLine(accs, 0, 1.05, "#10b981");
-  ctx.fillStyle = "#38bdf8";
-  ctx.font = "11px sans-serif";
-  ctx.fillText("Train Loss", 14, 15);
-  ctx.fillStyle = "#10b981";
-  ctx.fillText("Val Acc", 90, 15);
+  drawLine(losses, 0, maxL, colLoss);
+  drawLine(accs, 0, 1.05, colAcc);
+  ctx.font = "11px ui-monospace, monospace";
+  ctx.fillStyle = colLoss;
+  ctx.fillText("Loss", 14, 15);
+  ctx.fillStyle = colAcc;
+  ctx.fillText("Val Acc", 60, 15);
 }
 
-function drawWeightXray(layers) {
+function drawWeightGraph(layers) {
   const c = document.getElementById("lab-xray");
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
   if (!layers || layers.length === 0) return;
 
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  const nodeColor = cssVar("--text", "#111827");
   const cols = layers.length + 1;
   const colX = (i) => 28 + (i / (cols - 1)) * (c.width - 56);
   const counts = [layers[0].sample.length, ...layers.map((l) => l.sample[0].length)];
@@ -187,9 +252,13 @@ function drawWeightXray(layers) {
         ctx.beginPath();
         ctx.moveTo(nodePos[li][r][0], nodePos[li][r][1]);
         ctx.lineTo(nodePos[li + 1][k][0], nodePos[li + 1][k][1]);
-        ctx.strokeStyle =
-          w >= 0 ? `rgba(56,189,248,${0.15 + 0.75 * mag})` : `rgba(244,63,94,${0.15 + 0.75 * mag})`;
-        ctx.lineWidth = 0.7 + 2.2 * mag;
+        const alpha = 0.16 + 0.72 * mag;
+        if (isDark) {
+          ctx.strokeStyle = w >= 0 ? `rgba(79,143,247,${alpha})` : `rgba(248,113,113,${alpha})`;
+        } else {
+          ctx.strokeStyle = w >= 0 ? `rgba(29,78,216,${alpha})` : `rgba(185,28,28,${alpha})`;
+        }
+        ctx.lineWidth = 0.7 + 2.0 * mag;
         ctx.stroke();
       }
     }
@@ -198,8 +267,8 @@ function drawWeightXray(layers) {
   nodePos.forEach((col) => {
     col.forEach(([nx, ny]) => {
       ctx.beginPath();
-      ctx.arc(nx, ny, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = "#e2e8f0";
+      ctx.arc(nx, ny, 4, 0, Math.PI * 2);
+      ctx.fillStyle = nodeColor;
       ctx.fill();
     });
   });
@@ -207,7 +276,7 @@ function drawWeightXray(layers) {
 
 async function resetLab() {
   labRunning = false;
-  document.getElementById("lab-toggle").textContent = "Train Live";
+  document.getElementById("lab-toggle").textContent = "Run training";
   const snap = await apiPost("/api/lab/init", labConfig());
   labHistory = [snap];
   renderLab(snap);
@@ -228,7 +297,7 @@ async function labLoop() {
 
 document.getElementById("lab-toggle").addEventListener("click", () => {
   labRunning = !labRunning;
-  document.getElementById("lab-toggle").textContent = labRunning ? "Pause" : "Train Live";
+  document.getElementById("lab-toggle").textContent = labRunning ? "Pause" : "Run training";
   if (labRunning) labLoop();
 });
 document.getElementById("lab-step").addEventListener("click", async () => {
@@ -254,7 +323,7 @@ labCanvas.addEventListener("click", async (e) => {
   renderLab(snap);
 });
 
-// ================= TAB 2: OCR CANVAS (REAL 28x28 MNIST RTX 5050 + 8x8 PY<->JS) =================
+// ================= TAB 2: DIGIT OCR =================
 const ocrCanvas = document.getElementById("ocr-canvas");
 const ocrCtx = ocrCanvas.getContext("2d");
 let ocrMode = "mnist28";
@@ -299,13 +368,14 @@ function renderOcrGrid() {
   const dim = ocrMode === "mnist28" ? 28 : 8;
   const grid = ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8;
   const cell = ocrCanvas.width / dim;
+  const gridStroke = cssVar("--border", "#272b33");
   for (let r = 0; r < dim; r++) {
     for (let c = 0; c < dim; c++) {
       const v = Math.round(grid[r * dim + c] * 255);
       ocrCtx.fillStyle = `rgb(${v},${v},${v})`;
       ocrCtx.fillRect(c * cell, r * cell, cell, cell);
       if (dim === 8) {
-        ocrCtx.strokeStyle = "#1e293b";
+        ocrCtx.strokeStyle = gridStroke;
         ocrCtx.strokeRect(c * cell, r * cell, cell, cell);
       }
     }
@@ -328,9 +398,9 @@ async function runOcrPredict() {
   if (ocrMode === "mnist28") {
     const res = await apiPost("/api/mnist/predict", { pixels: ocrGrid28 });
     document.getElementById("ocr-py-pred").textContent = res.pred;
-    document.getElementById("ocr-right-label").textContent = "Device";
+    document.getElementById("ocr-right-label").textContent = "Compute Device";
     document.getElementById("ocr-js-pred").textContent = res.device.toUpperCase();
-    document.getElementById("ocr-delta").textContent = `Conf: ${(Math.max(...res.probs) * 100).toFixed(1)}%`;
+    document.getElementById("ocr-delta").textContent = `Conf ${(Math.max(...res.probs) * 100).toFixed(1)}%`;
     renderOcrBars(res.probs);
     return;
   }
@@ -343,27 +413,33 @@ async function runOcrPredict() {
   const jsPred = jsProbs.indexOf(Math.max(...jsProbs));
   const maxDiff = Math.max(...pyRes.probs.map((p, i) => Math.abs(p - jsProbs[i])));
   document.getElementById("ocr-py-pred").textContent = pyRes.pred;
-  document.getElementById("ocr-right-label").textContent = "Browser JS Prediction";
+  document.getElementById("ocr-right-label").textContent = "Browser JS";
   document.getElementById("ocr-js-pred").textContent = jsPred;
-  document.getElementById("ocr-delta").textContent = `Max Δ: ${maxDiff.toExponential(2)}`;
+  document.getElementById("ocr-delta").textContent = `max delta ${maxDiff.toExponential(2)}`;
   renderOcrBars(pyRes.probs);
 }
 
 async function loadOcrSample() {
-  if (ocrMode === "mnist28") {
-    document.getElementById("ocr-mnist-status").textContent = "Loading real MNIST test sample...";
-    const s = await (await fetch("/api/mnist/sample")).json();
-    ocrGrid28 = s.pixels.slice();
+  const st = document.getElementById("ocr-mnist-status");
+  try {
+    if (ocrMode === "mnist28") {
+      st.textContent = "Fetching test digit...";
+      const s = await (await fetch("/api/mnist/sample")).json();
+      ocrGrid28 = s.pixels.slice();
+      renderOcrGrid();
+      await runOcrPredict();
+      st.textContent = `Loaded MNIST test sample (label: ${s.label})`;
+      return;
+    }
+    const wRes = await fetch("/api/ocr/weights");
+    ocrWeights = await wRes.json();
+    ocrGrid8 = ocrWeights.sample_x.slice();
     renderOcrGrid();
     await runOcrPredict();
-    document.getElementById("ocr-mnist-status").textContent = `Loaded real MNIST digit (True Label: ${s.label})`;
-    return;
+    st.textContent = "Loaded 8x8 test digit for Python/JS parity check.";
+  } catch (err) {
+    st.textContent = `Error: ${err.message}`;
   }
-  const wRes = await fetch("/api/ocr/weights");
-  ocrWeights = await wRes.json();
-  ocrGrid8 = ocrWeights.sample_x.slice();
-  renderOcrGrid();
-  await runOcrPredict();
 }
 
 async function initOcr() {
@@ -398,16 +474,18 @@ document.getElementById("ocr-mode").addEventListener("change", (e) => {
   ocrMode = e.target.value;
   document.getElementById("ocr-subtitle").textContent =
     ocrMode === "mnist28"
-      ? "RTX 5050 CNN trained on 60,000 real human handwritten digits"
-      : "Python Backend vs Browser JS (Zero-Dependency Portability)";
+      ? "28x28 PyTorch CNN trained on MNIST"
+      : "Shared 8x8 MLP weights evaluated in Python and browser JS";
   loadOcrSample();
 });
-document.getElementById("ocr-train-mnist").addEventListener("click", async () => {
+document.getElementById("ocr-train-mnist").addEventListener("click", (e) => {
   const st = document.getElementById("ocr-mnist-status");
-  st.textContent = "Training on 60,000 real MNIST digits on RTX 5050 GPU...";
-  const res = await apiPost("/api/mnist/train", { epochs: 3 });
-  st.textContent = `Trained 60k MNIST on ${res.device} in ${res.train_sec}s -> Test Acc: ${(res.test_acc * 100).toFixed(2)}%`;
-  await loadOcrSample();
+  withBusy(e.currentTarget, "Training...", async () => {
+    st.textContent = "Training 28x28 CNN on 60,000 MNIST samples (3 epochs)...";
+    const res = await apiPost("/api/mnist/train", { epochs: 3 });
+    st.textContent = `Trained on ${res.device} in ${res.train_sec}s | test_acc ${(res.test_acc * 100).toFixed(2)}%`;
+    await loadOcrSample();
+  }, st);
 });
 document.getElementById("ocr-predict").addEventListener("click", runOcrPredict);
 document.getElementById("ocr-sample").addEventListener("click", loadOcrSample);
@@ -418,7 +496,7 @@ document.getElementById("ocr-clear").addEventListener("click", () => {
   runOcrPredict();
 });
 
-// ================= TAB 3: CNN FILTER X-RAY =================
+// ================= TAB 3: CONV2D INSPECTOR =================
 let cnnLoaded = false;
 
 function renderCnnResponse(res) {
@@ -445,7 +523,7 @@ function renderCnnResponse(res) {
   document.getElementById("cnn-probs").innerHTML = res.probs
     .map(
       (p, i) => `<div class="bar-row">
-        <span>${res.names[i]}</span>
+        <span>${escapeHtml(res.names[i])}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
         <span>${(p * 100).toFixed(1)}%</span>
       </div>`
@@ -468,16 +546,16 @@ function renderCnnResponse(res) {
     const mImg = moctx.createImageData(14, 14);
     for (let i = 0; i < 196; i++) {
       const v = fm[i];
-      mImg.data[i * 4] = Math.round(20 + 220 * v * v);
-      mImg.data[i * 4 + 1] = Math.round(30 + 210 * v);
-      mImg.data[i * 4 + 2] = Math.round(70 + 185 * Math.sqrt(v));
+      mImg.data[i * 4] = Math.round(24 + 210 * v);
+      mImg.data[i * 4 + 1] = Math.round(36 + 175 * Math.sqrt(v));
+      mImg.data[i * 4 + 2] = Math.round(78 + 170 * (1 - 0.35 * v));
       mImg.data[i * 4 + 3] = 255;
     }
     moctx.putImageData(mImg, 0, 0);
     fctx.imageSmoothingEnabled = false;
     fctx.drawImage(mOff, 0, 0, 98, 98);
     const label = document.createElement("span");
-    label.textContent = `Filter #${idx + 1}`;
+    label.textContent = `Filter ${idx + 1}`;
     card.appendChild(fc);
     card.appendChild(label);
     grid.appendChild(card);
@@ -513,7 +591,7 @@ document.getElementById("cnn-upload").addEventListener("change", (e) => {
   document.getElementById(id).addEventListener("input", refreshCnn);
 });
 
-// ================= TAB 4: LSTM MUSIC & BENCHMARK =================
+// ================= TAB 4: LSTM & BENCHMARKS =================
 const NOTE_NAMES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"];
 const NOTE_FREQS = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25];
 let seedNotes = [0, 2, 4, 7];
@@ -527,7 +605,7 @@ function playTone(freq, dur = 0.2) {
   osc.type = "triangle";
   osc.frequency.value = freq;
   gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.22, audioCtx.currentTime + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.2, audioCtx.currentTime + 0.02);
   gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
   osc.connect(gain);
   gain.connect(audioCtx.destination);
@@ -544,7 +622,7 @@ NOTE_NAMES.forEach((name, idx) => {
     playTone(NOTE_FREQS[idx], 0.22);
     seedNotes.push(idx);
     if (seedNotes.length > 4) seedNotes.shift();
-    document.getElementById("lstm-seed-text").textContent = seedNotes.map((i) => NOTE_NAMES[i]).join(" → ");
+    document.getElementById("lstm-seed-text").textContent = seedNotes.map((i) => NOTE_NAMES[i]).join(" -> ");
     k.classList.add("active");
     setTimeout(() => k.classList.remove("active"), 180);
   });
@@ -553,7 +631,7 @@ NOTE_NAMES.forEach((name, idx) => {
 
 document.getElementById("lstm-reset-seed").addEventListener("click", () => {
   seedNotes = [0, 2, 4, 7];
-  document.getElementById("lstm-seed-text").textContent = seedNotes.map((i) => NOTE_NAMES[i]).join(" → ");
+  document.getElementById("lstm-seed-text").textContent = seedNotes.map((i) => NOTE_NAMES[i]).join(" -> ");
 });
 
 function playGeneratedSequence(data) {
@@ -576,88 +654,97 @@ function playGeneratedSequence(data) {
   });
 }
 
-document.getElementById("lstm-gen").addEventListener("click", async () => {
-  lastGen = await apiPost("/api/lstm/generate", { seed: seedNotes, length: 16 });
-  playGeneratedSequence(lastGen);
+document.getElementById("lstm-gen").addEventListener("click", (e) => {
+  withBusy(e.currentTarget, "Generating...", async () => {
+    lastGen = await apiPost("/api/lstm/generate", { seed: seedNotes, length: 16 });
+    playGeneratedSequence(lastGen);
+  });
 });
 document.getElementById("lstm-replay").addEventListener("click", () => {
   if (lastGen) playGeneratedSequence(lastGen);
 });
 
-document.getElementById("bench-run").addEventListener("click", async () => {
+document.getElementById("bench-run").addEventListener("click", (e) => {
   const box = document.getElementById("bench-results");
-  box.textContent = "Running ScalarMLP vs Tensor MLP vs RTX CUDA GPU benchmark...";
-  const b = await apiPost("/api/benchmark", {});
-  const gb = b.gpu_bench;
-  const gpuLine = gb && gb.cuda_available
-    ? `<div><strong>${gb.gpu_name} CUDA</strong> (1024×1024 FP32): ${gb.gpu_sec}s (<strong>${gb.gpu_gflops} GFLOP/s</strong>, ${gb.gpu_speedup}× vs PyTorch CPU)</div>`
-    : `<div><strong>PyTorch CPU</strong> (1024×1024 FP32): ${gb ? gb.cpu_sec : "—"}s (${gb ? gb.cpu_gflops : "—"} GFLOP/s)</div>`;
-  box.innerHTML = `
-    <div><strong>Active Pure-Python Backend:</strong> <code>${b.backend.backend}</code></div>
-    <div><strong>ScalarMLP</strong> (<code>__slots__</code> + fused dot): ${b.scalar_sec}s (${b.scalar_sps} steps/s)</div>
-    <div><strong>Tensor MLP</strong> (<code>map(mul)</code> GEMM): ${b.tensor_sec}s (${b.tensor_sps} steps/s) — <span style="color:#10b981;font-weight:700">${b.speedup}× vs Scalar</span></div>
-    ${gpuLine}
-  `;
+  withBusy(e.currentTarget, "Running...", async () => {
+    box.textContent = "Measuring step throughput and FP32 GEMM performance...";
+    const b = await apiPost("/api/benchmark", {});
+    const gb = b.gpu_bench;
+    const gpuLine = gb && gb.cuda_available
+      ? `<div><strong>${escapeHtml(gb.gpu_name)} CUDA</strong> (1024x1024 FP32): ${gb.gpu_sec}s (<strong>${gb.gpu_gflops} GFLOP/s</strong>, ${gb.gpu_speedup}x vs CPU)</div>`
+      : `<div><strong>PyTorch CPU</strong> (1024x1024 FP32): ${gb ? gb.cpu_sec : "-"}s (${gb ? gb.cpu_gflops : "-"} GFLOP/s)</div>`;
+    box.innerHTML = `
+      <div><strong>Active pure-Python backend:</strong> <code>${escapeHtml(b.backend.backend)}</code></div>
+      <div><strong>ScalarMLP</strong>: ${b.scalar_sec}s (${b.scalar_sps} steps/s)</div>
+      <div><strong>Tensor MLP</strong>: ${b.tensor_sec}s (${b.tensor_sps} steps/s) — <strong>${b.speedup}x vs Scalar</strong></div>
+      ${gpuLine}
+    `;
+  }, box);
 });
 
-// ================= TAB 5: MINI-TRANSFORMER & ATTENTION X-RAY =================
+// ================= TAB 5: MINIGPT =================
 function drawAttentionHeatmap(canvasId, mat, tokens) {
   const c = document.getElementById(canvasId);
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
   if (!mat || !mat.length) return;
 
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  const labelCol = cssVar("--muted", "#5a6473");
+  const maskedCol = cssVar("--surface-sub", "#f1f3f6");
   const n = Math.min(mat.length, 14);
   const pad = 24;
   const size = c.width - pad - 8;
   const cell = size / n;
 
   for (let i = 0; i < n; i++) {
-    const tok = tokens[i] === " " ? "␣" : tokens[i];
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "11px monospace";
+    const tok = tokens[i] === " " ? "_" : tokens[i];
+    ctx.fillStyle = labelCol;
+    ctx.font = "11px ui-monospace, monospace";
     ctx.fillText(tok, 6, pad + i * cell + cell * 0.65);
     ctx.fillText(tok, pad + i * cell + cell * 0.35, 16);
 
     for (let j = 0; j < n; j++) {
       const v = mat[i][j] || 0;
       if (j > i) {
-        ctx.fillStyle = "#0b1120";
+        ctx.fillStyle = maskedCol;
       } else {
-        ctx.fillStyle = `rgba(56, 189, 248, ${Math.min(1, 0.08 + v * 1.15)})`;
+        const a = Math.min(1, 0.08 + v * 0.92);
+        ctx.fillStyle = isDark ? `rgba(79, 143, 247, ${a})` : `rgba(29, 78, 216, ${a})`;
       }
       ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
     }
   }
 }
 
-document.getElementById("gpt-train").addEventListener("click", async () => {
+document.getElementById("gpt-train").addEventListener("click", (e) => {
   const text = document.getElementById("gpt-corpus").value;
   const stats = document.getElementById("gpt-stats");
-  stats.textContent = "Training MiniGPT...";
-  try {
+  withBusy(e.currentTarget, "Training...", async () => {
+    stats.textContent = "Fitting MiniGPT...";
     const res = await apiPost("/api/transformer/train", { text, steps: 45 });
-    stats.innerHTML = `Vocab: <strong>${res.vocab_size}</strong> &bull; Params: <strong>${res.params}</strong> &bull; Loss: <strong>${res.final_loss}</strong> &bull; Next-Token Acc: <strong style="color:#10b981">${(res.acc * 100).toFixed(1)}%</strong>`;
+    stats.innerHTML = `Vocab: <strong>${res.vocab_size}</strong> &middot; Params: <strong>${res.params}</strong> &middot; Loss: <strong>${res.final_loss}</strong> &middot; Next-token acc: <strong>${(res.acc * 100).toFixed(1)}%</strong>`;
     if (res.attn_maps.length >= 2) {
       drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
       drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
     }
-  } catch (err) {
-    stats.textContent = `Error: ${err.message}`;
-  }
+  }, stats);
 });
 
-document.getElementById("gpt-gen").addEventListener("click", async () => {
+document.getElementById("gpt-gen").addEventListener("click", (e) => {
   const prompt = document.getElementById("gpt-prompt").value;
-  const res = await apiPost("/api/transformer/generate", { prompt, max_new: 24 });
-  document.getElementById("gpt-out").textContent = res.generated;
-  if (res.attn_maps.length >= 2) {
-    drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
-    drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
-  }
+  const out = document.getElementById("gpt-out");
+  withBusy(e.currentTarget, "Generating...", async () => {
+    const res = await apiPost("/api/transformer/generate", { prompt, max_new: 24 });
+    out.textContent = res.generated;
+    if (res.attn_maps.length >= 2) {
+      drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
+      drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
+    }
+  }, out);
 });
 
-// ================= TAB 6: CUSTOM CSV & EDGE EXPORT =================
+// ================= TAB 6: TABULAR & EXPORT =================
 const SAMPLE_CSV = [
   "sepal_len,sepal_wid,petal_len,species",
   "5.1,3.5,1.4,setosa", "4.9,3.0,1.4,setosa", "5.4,3.9,1.7,setosa", "4.6,3.4,1.4,setosa",
@@ -681,39 +768,40 @@ document.getElementById("csv-file").addEventListener("change", (e) => {
 
 function renderQuantExport(data) {
   const q = data.quantization;
-  document.getElementById("exp-ratio").textContent = `INT8: ${q.compression_ratio}× (${q.fp32_bytes}B → ${q.int8_bytes}B)`;
+  document.getElementById("exp-ratio").textContent = `INT8 ${q.compression_ratio}x (${q.fp32_bytes}B -> ${q.int8_bytes}B)`;
   document.getElementById("exp-code").textContent = data.exported_code;
 }
 
-document.getElementById("csv-train").addEventListener("click", async () => {
+document.getElementById("csv-train").addEventListener("click", (e) => {
   const csv = document.getElementById("csv-text").value;
   const lang = document.getElementById("exp-lang").value;
   const box = document.getElementById("csv-metrics");
-  try {
+  withBusy(e.currentTarget, "Training...", async () => {
     const res = await apiPost("/api/csv/train", { csv, hidden: 24, epochs: 45, lang });
-    box.innerHTML = `Samples: <strong>${res.samples}</strong> &bull; Features: <code>${res.features.join(", ")}</code> &bull; Classes: <code>${res.classes.join(", ")}</code><br/>Train Acc: <strong>${(res.train_acc * 100).toFixed(1)}%</strong> &bull; Val Acc: <strong style="color:#10b981">${(res.val_acc * 100).toFixed(1)}%</strong>`;
+    box.innerHTML = `Samples: <strong>${res.samples}</strong> &middot; Features: <code>${escapeHtml(res.features.join(", "))}</code> &middot; Classes: <code>${escapeHtml(res.classes.join(", "))}</code><br/>Train acc: <strong>${(res.train_acc * 100).toFixed(1)}%</strong> &middot; Val acc: <strong>${(res.val_acc * 100).toFixed(1)}%</strong>`;
     document.getElementById("exp-source").value = "csv";
     renderQuantExport(res);
-  } catch (err) {
-    box.textContent = `Error: ${err.message}`;
-  }
+  }, box);
 });
 
-document.getElementById("exp-btn").addEventListener("click", async () => {
+document.getElementById("exp-btn").addEventListener("click", (e) => {
   const source = document.getElementById("exp-source").value;
   const lang = document.getElementById("exp-lang").value;
-  const res = await apiPost("/api/export", { source, lang });
-  renderQuantExport(res);
+  const codeBox = document.getElementById("exp-code");
+  withBusy(e.currentTarget, "Exporting...", async () => {
+    const res = await apiPost("/api/export", { source, lang });
+    renderQuantExport(res);
+  }, codeBox);
 });
 
 document.getElementById("exp-copy").addEventListener("click", async () => {
   const text = document.getElementById("exp-code").textContent;
   await navigator.clipboard.writeText(text);
-  document.getElementById("exp-copy").textContent = "Copied!";
-  setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy Code"; }, 1200);
+  document.getElementById("exp-copy").textContent = "Copied";
+  setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy"; }, 1200);
 });
 
-// ================= TAB 7: FACE RECOGNITION (VGGFace2 160x160 + LIVE CAM) =================
+// ================= TAB 7: FACE RECOGNITION =================
 let faceLoaded = false;
 let faceUploadA = null;
 let faceUploadB = null;
@@ -723,21 +811,23 @@ function drawEmbComparison(ea, eb) {
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
   const mid = c.height / 2;
-  ctx.strokeStyle = "#25334d";
+  ctx.strokeStyle = cssVar("--border", "#dce1e8");
   ctx.beginPath();
   ctx.moveTo(0, mid);
   ctx.lineTo(c.width, mid);
   ctx.stroke();
 
+  const colA = cssVar("--accent", "#1d4ed8");
+  const colB = cssVar("--danger", "#b91c1c");
   const bw = c.width / ea.length;
   for (let i = 0; i < ea.length; i++) {
     const x = i * bw + 2;
     const w = Math.max(2, (bw - 6) / 2);
     const ha = ea[i] * (mid - 6) * 2.2;
     const hb = eb[i] * (mid - 6) * 2.2;
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = colA;
     ctx.fillRect(x, ha >= 0 ? mid - ha : mid, w, Math.min(mid - 2, Math.abs(ha)));
-    ctx.fillStyle = "#f43f5e";
+    ctx.fillStyle = colB;
     ctx.fillRect(x + w + 1, hb >= 0 ? mid - hb : mid, w, Math.min(mid - 2, Math.abs(hb)));
   }
 }
@@ -745,35 +835,48 @@ function drawEmbComparison(ea, eb) {
 function renderEnrolledGallery(items) {
   const row = document.getElementById("face-gallery");
   if (!items || !items.length) {
-    row.innerHTML = '<span class="muted">No enrolled people yet. Enable Camera → Enroll Live Face!</span>';
+    row.innerHTML = '<span class="muted">No enrolled identities yet.</span>';
     return;
   }
   row.innerHTML = "";
   items.forEach((item) => {
     const chip = document.createElement("div");
     chip.className = "gal-chip";
-    chip.innerHTML = `<img src="${item.preview}" alt="${item.name}"/><strong>${item.name}</strong>`;
+    const img = document.createElement("img");
+    img.src = item.preview;
+    img.alt = item.name;
+    const lbl = document.createElement("strong");
+    lbl.textContent = item.name;
     const btnA = document.createElement("button");
-    btnA.textContent = "→A";
+    btnA.type = "button";
+    btnA.textContent = "A";
+    btnA.title = "Assign to Face A";
     btnA.onclick = () => { faceUploadA = item.preview; document.getElementById("face-img-a").src = item.preview; if (faceUploadB) verifyFaces(); };
     const btnB = document.createElement("button");
-    btnB.textContent = "→B";
+    btnB.type = "button";
+    btnB.textContent = "B";
+    btnB.title = "Assign to Face B";
     btnB.onclick = () => { faceUploadB = item.preview; document.getElementById("face-img-b").src = item.preview; if (faceUploadA) verifyFaces(); };
     const del = document.createElement("button");
-    del.textContent = "×";
+    del.type = "button";
+    del.textContent = "Remove";
     del.onclick = async () => {
       const res = await apiPost("/api/face/gallery/remove", { name: item.name });
       renderEnrolledGallery(res.enrolled);
     };
-    chip.append(btnA, btnB, del);
+    chip.append(img, lbl, btnA, btnB, del);
     row.appendChild(chip);
   });
 }
 
 async function initFaceTab() {
   faceLoaded = true;
-  const res = await (await fetch("/api/face/gallery")).json();
-  renderEnrolledGallery(res.enrolled);
+  try {
+    const res = await (await fetch("/api/face/gallery")).json();
+    renderEnrolledGallery(res.enrolled);
+  } catch {
+    renderEnrolledGallery([]);
+  }
   toggleSyntheticSelectors();
 }
 
@@ -786,9 +889,9 @@ function toggleSyntheticSelectors() {
 async function verifyFaces() {
   faceLoaded = true;
   const engine = document.getElementById("face-engine").value;
+  const matchesEl = document.getElementById("face-matches");
   if (engine === "vggface2" && (!faceUploadA || !faceUploadB)) {
-    document.getElementById("face-matches").textContent =
-      "Snap or upload BOTH Face A & Face B (real photos) to compare with VGGFace2.";
+    matchesEl.textContent = "Upload or capture both Face A and Face B to verify with VGGFace2.";
     return;
   }
   const specA = faceUploadA ? { b64: faceUploadA } : { id: Number(document.getElementById("face-id-a").value), variant: 0 };
@@ -803,15 +906,15 @@ async function verifyFaces() {
     document.getElementById("face-dist").textContent = res.distance.toFixed(3);
 
     const verdict = document.getElementById("face-verdict");
-    verdict.textContent = res.same_person ? "SAME PERSON" : "DIFFERENT PERSON";
-    verdict.style.borderColor = res.same_person ? "#10b981" : "#f43f5e";
-    verdict.style.color = res.same_person ? "#10b981" : "#f43f5e";
-    document.getElementById("face-matches").innerHTML =
-      `Match A: <strong>${res.match_a.name}</strong> (${res.match_a.sim}) &bull; ` +
-      `Match B: <strong>${res.match_b.name}</strong> (${res.match_b.sim})`;
+    verdict.textContent = res.same_person ? "MATCH" : "NO MATCH";
+    verdict.style.borderColor = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#b91c1c");
+    verdict.style.color = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#b91c1c");
+    matchesEl.innerHTML =
+      `Nearest A: <strong>${escapeHtml(res.match_a.name)}</strong> (${res.match_a.sim}) &middot; ` +
+      `Nearest B: <strong>${escapeHtml(res.match_b.name)}</strong> (${res.match_b.sim})`;
     drawEmbComparison(res.emb_a, res.emb_b);
   } catch (err) {
-    document.getElementById("face-matches").textContent = err.message;
+    matchesEl.textContent = err.message;
   }
 }
 
@@ -832,7 +935,7 @@ function wireFaceUpload(inputId, imgId, setter) {
 wireFaceUpload("face-upload-a", "face-img-a", (v) => { faceUploadA = v; });
 wireFaceUpload("face-upload-b", "face-img-b", (v) => { faceUploadB = v; });
 
-// --- Live Browser Camera (320x240 High-Res getUserMedia + MTCNN Landmark Overlay) ---
+// --- Live Browser Camera ---
 let camStream = null;
 let camLiveDetect = false;
 let camInFlight = false;
@@ -856,14 +959,14 @@ document.getElementById("cam-enable").addEventListener("click", async () => {
     camStream.getTracks().forEach((t) => t.stop());
     camStream = null;
     camLiveDetect = false;
-    document.getElementById("cam-enable").textContent = "Enable Camera";
-    document.getElementById("cam-live").textContent = "Live Detect: OFF";
+    document.getElementById("cam-enable").textContent = "Enable camera";
+    document.getElementById("cam-live").textContent = "Live detect: OFF";
     camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
     st.textContent = "Camera stopped.";
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    st.textContent = "Camera API requires localhost or HTTPS in a modern browser.";
+    st.textContent = "Camera capture requires localhost or HTTPS.";
     return;
   }
   try {
@@ -872,8 +975,8 @@ document.getElementById("cam-enable").addEventListener("click", async () => {
       audio: false,
     });
     camVideo.srcObject = camStream;
-    document.getElementById("cam-enable").textContent = "Stop Camera";
-    st.textContent = "Camera active! Click 'Enroll Live Face' or 'Live Detect'.";
+    document.getElementById("cam-enable").textContent = "Stop camera";
+    st.textContent = "Camera active. Enroll an identity or start live detection.";
   } catch (err) {
     st.textContent = `Camera permission error: ${err.message}`;
   }
@@ -897,30 +1000,30 @@ async function camDetectLoop() {
       res.faces.forEach((f) => {
         const [bx, by, bw, bh] = f.box;
         const rx = bx * sx, ry = by * sy, rw = bw * sx, rh = bh * sy;
-        const col = f.known ? "#10b981" : "#38bdf8";
+        const col = f.known ? "#22c55e" : "#4f8ff7";
         camCtx.strokeStyle = col;
-        camCtx.lineWidth = 2.5;
+        camCtx.lineWidth = 2;
         camCtx.strokeRect(rx, ry, rw, rh);
         if (f.landmarks && f.landmarks.length) {
           camCtx.fillStyle = "#facc15";
           f.landmarks.forEach(([lx, ly]) => {
             camCtx.beginPath();
-            camCtx.arc(lx * sx, ly * sy, 2.5, 0, Math.PI * 2);
+            camCtx.arc(lx * sx, ly * sy, 2, 0, Math.PI * 2);
             camCtx.fill();
           });
         }
         const tag = `${f.match} (${(f.sim * 100).toFixed(0)}%)`;
-        camCtx.fillStyle = "rgba(15, 23, 42, 0.85)";
-        camCtx.fillRect(rx, Math.max(0, ry - 20), Math.max(125, tag.length * 7.5), 18);
-        camCtx.fillStyle = col;
-        camCtx.font = "bold 12px sans-serif";
+        camCtx.fillStyle = "rgba(17, 18, 20, 0.85)";
+        camCtx.fillRect(rx, Math.max(0, ry - 19), Math.max(120, tag.length * 7.2), 18);
+        camCtx.fillStyle = "#ffffff";
+        camCtx.font = "600 11px ui-monospace, monospace";
         camCtx.fillText(tag, rx + 4, Math.max(13, ry - 6));
       });
     }
     document.getElementById("cam-status").textContent =
-      `Faces: ${res.faces.length} | Latency: ${res.latency_ms} ms (${engine})`;
+      `Faces: ${res.faces.length} | ${res.latency_ms} ms (${engine})`;
   } catch (err) {
-    document.getElementById("cam-status").textContent = `Detect error: ${err.message}`;
+    document.getElementById("cam-status").textContent = `Detection error: ${err.message}`;
   } finally {
     camInFlight = false;
   }
@@ -929,26 +1032,28 @@ async function camDetectLoop() {
 
 document.getElementById("cam-live").addEventListener("click", () => {
   if (!camStream) {
-    document.getElementById("cam-status").textContent = "Enable Camera first!";
+    document.getElementById("cam-status").textContent = "Enable camera first.";
     return;
   }
   camLiveDetect = !camLiveDetect;
-  document.getElementById("cam-live").textContent = camLiveDetect ? "Live Detect: ON" : "Live Detect: OFF";
+  document.getElementById("cam-live").textContent = camLiveDetect ? "Live detect: ON" : "Live detect: OFF";
   if (!camLiveDetect) camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
   else camDetectLoop();
 });
 
-document.getElementById("cam-enroll").addEventListener("click", async () => {
+document.getElementById("cam-enroll").addEventListener("click", (e) => {
+  const st = document.getElementById("cam-status");
   const b64 = grabCameraDataUrl();
   if (!b64) {
-    document.getElementById("cam-status").textContent = "Enable Camera before enrolling!";
+    st.textContent = "Enable camera before enrolling.";
     return;
   }
-  const name = document.getElementById("cam-enroll-name").value || "You";
-  const res = await apiPost("/api/face/enroll", { name, b64 });
-  renderEnrolledGallery(res.gallery);
-  document.getElementById("cam-status").textContent =
-    `Enrolled '${res.enrolled}' (${res.detected_face_box ? "MTCNN Face Aligned 160×160" : "Center Crop"})!`;
+  const name = document.getElementById("cam-enroll-name").value.trim() || "Identity";
+  withBusy(e.currentTarget, "Enrolling...", async () => {
+    const res = await apiPost("/api/face/enroll", { name, b64 });
+    renderEnrolledGallery(res.gallery);
+    st.textContent = `Enrolled '${res.enrolled}' (${res.detected_face_box ? "MTCNN 160x160 crop" : "center crop"}).`;
+  }, st);
 });
 
 document.getElementById("cam-snap-a").addEventListener("click", () => {
@@ -975,17 +1080,19 @@ document.getElementById("face-clear-uploads").addEventListener("click", () => {
   verifyFaces();
 });
 
-document.getElementById("face-train-both").addEventListener("click", async () => {
+document.getElementById("face-train-both").addEventListener("click", (e) => {
   const box = document.getElementById("face-bench");
-  box.textContent = "Training nn_scratch, TensorFlow 2, and RTX CUDA encoders...";
-  const res = await apiPost("/api/face/train", {});
-  box.innerHTML =
-    `<div><strong>nn_scratch</strong> (${res.scratch.params} params, ${res.scratch.sec}s): ` +
-    `same_sim=${res.scratch.mean_same_sim} vs diff_sim=${res.scratch.mean_diff_sim}</div>` +
-    `<div><strong>TensorFlow ${res.tensorflow.version}</strong> (${res.tensorflow.params} params, ${res.tensorflow.sec}s): ` +
-    `same_sim=${res.tensorflow.mean_same_sim} vs diff_sim=${res.tensorflow.mean_diff_sim}</div>` +
-    `<div><strong>PyTorch (${res.cuda.device} — ${res.cuda.gpu_name})</strong> (${res.cuda.params} params, ${res.cuda.sec}s): ` +
-    `same_sim=${res.cuda.mean_same_sim} vs diff_sim=${res.cuda.mean_diff_sim}</div>`;
+  withBusy(e.currentTarget, "Benchmarking...", async () => {
+    box.textContent = "Training nn_scratch, TensorFlow 2, and PyTorch encoders...";
+    const res = await apiPost("/api/face/train", {});
+    box.innerHTML =
+      `<div><strong>nn_scratch</strong> (${res.scratch.params} params, ${res.scratch.sec}s): ` +
+      `same=${res.scratch.mean_same_sim} diff=${res.scratch.mean_diff_sim}</div>` +
+      `<div><strong>TensorFlow ${escapeHtml(res.tensorflow.version)}</strong> (${res.tensorflow.params} params, ${res.tensorflow.sec}s): ` +
+      `same=${res.tensorflow.mean_same_sim} diff=${res.tensorflow.mean_diff_sim}</div>` +
+      `<div><strong>PyTorch (${escapeHtml(res.cuda.device)} - ${escapeHtml(res.cuda.gpu_name)})</strong> (${res.cuda.params} params, ${res.cuda.sec}s): ` +
+      `same=${res.cuda.mean_same_sim} diff=${res.cuda.mean_diff_sim}</div>`;
+  }, box);
 });
 
 async function refreshGpuPill() {
@@ -994,15 +1101,17 @@ async function refreshGpuPill() {
     const res = await fetch("/api/gpu");
     const g = await res.json();
     if (g.available) {
-      pill.textContent = `CUDA Ready: ${g.name} (${g.total_vram_mb} MB)`;
+      pill.textContent = `CUDA: ${g.name} (${g.total_vram_mb} MB)`;
+      pill.classList.add("ready");
     } else {
-      pill.textContent = "CPU Mode";
+      pill.textContent = "Backend: CPU";
     }
   } catch {
-    pill.textContent = "CPU Mode";
+    pill.textContent = "Backend: CPU";
   }
 }
 
-// Boot Tab 1 on load
+// Initialize workbench
+applyTheme(localStorage.getItem("nn_workbench_theme") || "light");
 refreshGpuPill();
 resetLab();

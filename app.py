@@ -1,4 +1,4 @@
-"""Single-command launcher for the interactive GlassBox NN GUI playground."""
+"""CLI entry point for the nn-scratch web workbench."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from nn_scratch.web_gui import create_server  # noqa: E402
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Launch GlassBox NN Interactive Playground")
+    parser = argparse.ArgumentParser(description="Launch the nn-scratch neural network workbench")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Port to listen on (default: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser tab")
@@ -24,7 +24,7 @@ def main() -> None:
 
     server = create_server(host=args.host, port=args.port)
     url = f"http://{args.host}:{args.port}"
-    print(f"GlassBox NN Playground running at {url}")
+    print(f"nn-scratch workbench listening on {url}")
     print("Press Ctrl+C to stop.")
 
     if not args.no_browser:
@@ -33,7 +33,7 @@ def main() -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down GlassBox NN Playground.")
+        print("\nStopping nn-scratch workbench.")
     finally:
         server.server_close()
 

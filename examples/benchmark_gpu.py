@@ -1,4 +1,4 @@
-"""GPU vs CPU Benchmark: Pure Python vs PyTorch CPU vs NVIDIA RTX 5050 CUDA."""
+"""GPU vs CPU Benchmark: Pure Python vs PyTorch CPU vs CUDA."""
 
 from __future__ import annotations
 

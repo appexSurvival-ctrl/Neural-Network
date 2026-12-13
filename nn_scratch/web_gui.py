@@ -1,4 +1,4 @@
-"""Stateful localhost HTTP server powering the interactive GlassBox NN GUI."""
+"""Local HTTP API and static workbench server for nn_scratch."""
 
 from __future__ import annotations
 

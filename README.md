@@ -1,46 +1,59 @@
-# GlassBox NN — Zero-Dependency Deep Learning Studio (Polyglot Edition)
+# nn-scratch
 
-A complete, from-scratch neural network engine & interactive studio covering **Scalar/Tensor Autograd, MLPs, CNNs, LSTMs, Self-Attention Transformers, INT8 Quantization, Edge Code-Gen, and 7 Language Implementations**.
+From-scratch neural network engine in pure Python (`nn_scratch`), paired with optional PyTorch CUDA and TensorFlow vision/digit backends, an interactive local web workbench, and reference implementations across seven additional programming languages.
 
-## Startup-Ready Capabilities
+## Repository Layout
 
-- **CUDA GPU Acceleration (NVIDIA RTX 5050 / PyTorch CUDA 12.8)** ([`gpu_pipeline/`](gpu_pipeline/), [`examples/benchmark_gpu.py`](examples/benchmark_gpu.py)): Native Windows CUDA training (`RealMnistCUDA` on 60,000 real MNIST digits at 98.89% acc, `FaceNetVGGFace2` 160×160 MTCNN 512-D embeddings) + live FP32 GFLOP/s GPU vs CPU benchmarking and VRAM telemetry in the Studio UI.
-- **Autograd & Modern Layers**: Scalar `Value` (`__slots__` + iterative DFS) and `Tensor` (`map(mul)` GEMM + optional Rust `cdylib` FFI acceleration via [`nn_scratch/accel.py`](nn_scratch/accel.py)), `Linear`, `LayerNorm`, `Dropout`, `GELU`, `Conv2D`, `MaxPool2D`, `LSTM`, `Embedding`, `CausalSelfAttention`, and `MiniGPT`.
-- **7-Tab Interactive Studio** ([`app.py`](app.py)):
-  1. **Boundary Lab**: Live 2D Spirals/Moons/XOR training, click-to-add custom points, live Weight X-Ray, and **per-layer gradient health diagnostics** (vanishing/exploding alerts).
-  2. **Draw Digit OCR (`Python ↔ JS`)**: Draw `0–9` and watch Python `nn_scratch` and pure Browser JS run side-by-side inference on the exact exported JSON weights.
-  3. **CNN Filter X-Ray**: Distort traffic signs (`STOP`, `YIELD`, `SPEED_LIMIT`, `TURN_RIGHT`) and inspect all 6 real `14×14` `Conv2D + ReLU` feature maps.
-  4. **LSTM Music Studio & Benchmark**: Pick 4 seed notes, synthesize generated melodies via Web Audio API, and run the Scalar vs Tensor throughput race.
-  5. **Mini-Transformer (`MiniGPT`)**: Train an autoregressive Transformer on custom text and visualize the causal multi-head attention heatmaps.
-  6. **Custom CSV & Edge Export**: Upload/paste any CSV dataset, train & quantize to **INT8**, and compile standalone zero-dependency inference code in **Python**, **JavaScript**, **C#**, or **Rust**.
-  7. **Facial Recognition Pipeline (`nn_scratch` + `TensorFlow 2` + `OpenCV`)**: Compare two portraits or upload photos (auto-cropped via OpenCV Haar Cascade), compute 16-D Siamese embeddings, and benchmark `FaceEncoderScratch` vs `TensorFlow 2 Keras`.
-- **Container & CI Ready**: [`Dockerfile`](Dockerfile), [`pyproject.toml`](pyproject.toml), and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
-
-## Curriculum & Polyglot Implementations
-
-| Language | Track / Topic | Implementation |
-| --- | --- | --- |
-| **Python** | Scalar & Tensor Autograd, CNN, LSTM, MiniGPT, FaceNet, Studio GUI | [`nn_scratch/`](nn_scratch/), [`tensorflow_pipeline/`](tensorflow_pipeline/), [`app.py`](app.py) |
-| **C#** | Neural Network OCR (.NET 10) | [`languages/csharp/`](languages/csharp/) |
-| **F#** | Functional Neural Networks: Training & Evaluation (.NET 10) | [`languages/fsharp/`](languages/fsharp/) |
-| **JavaScript** | Perceptron & `Float64Array` MLP (*The Nature of Code*) | [`languages/javascript/`](languages/javascript/) |
-| **Java** | Matrix-based Neural Network (*The Nature of Code*) | [`languages/java/`](languages/java/) |
-| **Go** | Flat-slice MLP & Momentum SGD from Scratch | [`languages/go/`](languages/go/) |
-| **Haskell** | Type-Safe Neural Networks (`DataKinds` + `GADTs`) | [`languages/haskell/`](languages/haskell/) |
-| **Rust** | Deep Learning from First Principles + C-ABI `cdylib` FFI | [`languages/rust/`](languages/rust/) |
-
-## Running Locally
-
-### Launch Interactive 7-Tab Studio
-```powershell
-python app.py
-# Or via Docker:
-docker build -t glassbox-nn . && docker run -p 8765:8765 glassbox-nn
+```text
+.
+├── app.py                     # CLI entry point for the local HTTP workbench
+├── nn_scratch/                # Core scalar/tensor autograd, layers, optimizers, export, web server
+│   └── gui_static/            # Frontend assets (index.html, styles.css, app.js)
+├── gpu_pipeline/              # PyTorch CUDA benchmarks, 28x28 MNIST CNN, and 160x160 VGGFace2 MTCNN
+├── tensorflow_pipeline/       # TensorFlow 2 Siamese CNN + OpenCV Haar cascade helper
+├── examples/                  # Standalone CLI training scripts and CPU/GPU benchmarks
+├── languages/                 # Reference implementations in C#, F#, Go, Haskell, Java, JS, and Rust
+└── tests/                     # Unit and HTTP API integration tests
 ```
 
-### Run Tests & Demos
+## Core Modules & Workbench
+
+Running `python app.py` starts a local HTTP server (`http://127.0.0.1:8765`) exposing seven interactive modules backed by `nn_scratch`, `gpu_pipeline`, and `tensorflow_pipeline`:
+
+- **Classifier (`nn_scratch.nn`, `nn_scratch.optim`)**: Interactive 2D Spirals/Moons/XOR training with selectable activations (GELU, ReLU, Tanh), AdamW or Nesterov SGD, LayerNorm, custom point placement, weight graphs, and per-layer gradient norm inspection.
+- **Digit OCR (`gpu_pipeline.mnist_gpu` + `nn_scratch`)**: 28x28 CNN trained on the 60,000-sample MNIST dataset on CUDA/CPU (`98.89%` test accuracy in 3 epochs on RTX 5050), alongside an 8x8 Python vs. browser JavaScript parity mode using shared weights.
+- **Conv2D Inspector (`nn_scratch.cnn`)**: Perturb traffic sign inputs (`STOP`, `YIELD`, `SPEED_LIMIT`, `TURN_RIGHT`) or upload real images to inspect 14x14 `Conv2D + ReLU` feature maps computed via pure-Python `im2col` GEMM.
+- **LSTM & Benchmarks (`nn_scratch.rnn`, `nn_scratch.accel`)**: Character/motif sequence generation synthesized with the browser Web Audio API, plus live latency measurements comparing Scalar `Value`, Tensor GEMM (`map(mul)` / NumPy / Rust FFI), and CUDA `1024x1024` FP32 matmul.
+- **MiniGPT (`nn_scratch.transformer`)**: Small causal self-attention Transformer (`Embedding`, `LayerNorm`, `GELU`, residual blocks) with autoregressive text completion and causal attention matrix inspection.
+- **Tabular & Export (`nn_scratch.export`)**: Upload CSV datasets, fit and evaluate an MLP, quantize weights to INT8, and export standalone inference snippets in Python, JavaScript, C#, or Rust.
+- **Face Recognition (`gpu_pipeline.facenet_vgg`, `nn_scratch.face`, `tensorflow_pipeline`)**: Live webcam capture and image-pair verification using 160x160 MTCNN face detection with 5-point landmarks and 512-D VGGFace2 embeddings saved to a local disk gallery, with fallback support for custom scratch, TensorFlow 2, and PyTorch CNNs.
+
+## Setup & Usage
+
+Core autograd (`nn_scratch`) uses only the Python standard library. Install runtime dependencies for image I/O, TensorFlow, OpenCV, and optional CUDA GPU acceleration as needed:
+
 ```powershell
-python -m unittest discover -s tests -v
+# Core vision + TensorFlow + OpenCV dependencies
+pip install -r requirements.txt
+
+# Optional CUDA / VGGFace2 dependencies (install matching PyTorch CUDA wheel first if on NVIDIA GPU)
+pip install -r requirements-gpu.txt
+
+# Start the local web workbench
+python app.py
+```
+
+Or run via Docker (CPU):
+
+```powershell
+docker build -t nn-scratch .
+docker run -p 8765:8765 nn-scratch
+```
+
+## CLI Examples
+
+```powershell
+python examples/benchmark.py
 python examples/benchmark_gpu.py
 python examples/demo_mnist_gpu.py
 python examples/demo_face_recognition.py
@@ -49,14 +62,23 @@ python examples/demo_traffic_signs_cnn.py
 python examples/demo_music_lstm.py
 python examples/demo_spiral.py
 python examples/demo_digits.py
-python examples/benchmark.py
 ```
 
-### C#, F#, JavaScript & Java
+## Multi-Language Implementations
+
+| Language | Scope | Location | Command |
+| --- | --- | --- | --- |
+| C# (.NET 10) | Backpropagation OCR | [`languages/csharp/`](languages/csharp/) | `dotnet run --project languages/csharp/NeuralNetworkOcr.csproj` |
+| F# (.NET 10) | Functional MLP training & evaluation | [`languages/fsharp/`](languages/fsharp/) | `dotnet run --project languages/fsharp/NeuralNetworkFSharp.fsproj` |
+| Go | Flat-slice MLP & Momentum SGD | [`languages/go/`](languages/go/) | `cd languages/go && go test ./... && go run .` |
+| Haskell | Dependent-type neural networks (`DataKinds` + `GADTs`) | [`languages/haskell/`](languages/haskell/) | `cd languages/haskell && cabal run` |
+| Java | Matrix MLP | [`languages/java/`](languages/java/) | `javac languages/java/*.java && java -cp languages/java Main` |
+| JavaScript | Perceptron & `Float64Array` MLP | [`languages/javascript/`](languages/javascript/) | `node --test languages/javascript/nn.test.js` |
+| Rust | Tensor network & optional C-ABI FFI `cdylib` | [`languages/rust/`](languages/rust/) | `cd languages/rust && cargo test && cargo run` |
+
+## Testing & Linting
+
 ```powershell
-dotnet run --project languages/csharp/NeuralNetworkOcr.csproj
-dotnet run --project languages/fsharp/NeuralNetworkFSharp.fsproj
-node --test languages/javascript/nn.test.js
-node languages/javascript/demo.js
-javac languages/java/Matrix.java languages/java/NeuralNetwork.java languages/java/Main.java && java -cp languages/java Main
+flake8 app.py nn_scratch tensorflow_pipeline gpu_pipeline examples tests --max-line-length=100
+python -m unittest discover -s tests -v
 ```

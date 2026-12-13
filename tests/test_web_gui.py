@@ -1,4 +1,4 @@
-"""End-to-end HTTP API tests for the interactive GlassBox NN web GUI server."""
+"""End-to-end HTTP API tests for the nn_scratch web workbench."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class TestWebGuiServer(unittest.TestCase):
 
     def test_static_assets_served(self) -> None:
         html = self._get("/").decode("utf-8")
-        self.assertIn("GlassBox NN", html)
+        self.assertIn("nn-scratch", html)
         css = self._get("/styles.css").decode("utf-8")
         self.assertIn(".topbar", css)
         js = self._get("/app.js").decode("utf-8")

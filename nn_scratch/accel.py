@@ -243,4 +243,4 @@ def backend_status() -> dict[str, str]:
         return {"backend": "native_ffi", "library": str(lib_path)}
     if _np is not None:
         return {"backend": "numpy_blas", "library": f"numpy {_np.__version__}"}
-    return {"backend": "pure_python_map_gemm", "library": "none (zero-dependency fallback)"}
+    return {"backend": "pure_python_map_gemm", "library": "stdlib (pure Python fallback)"}
