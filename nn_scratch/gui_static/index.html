@@ -29,11 +29,10 @@
     </div>
     <nav class="tabs" role="tablist">
       <button type="button" class="tab active" data-tab="lab">Classifier</button>
-      <button type="button" class="tab" data-tab="ocr">Digit OCR</button>
-      <button type="button" class="tab" data-tab="cnn">Conv2D Inspector</button>
+      <button type="button" class="tab" data-tab="ocr">Digit Recognition</button>
       <button type="button" class="tab" data-tab="lstm">LSTM &amp; Benchmarks</button>
       <button type="button" class="tab" data-tab="gpt">MiniGPT</button>
-      <button type="button" class="tab" data-tab="csv">Tabular &amp; Export</button>
+      <button type="button" class="tab" data-tab="export">Model Export</button>
       <button type="button" class="tab" data-tab="face">Face Recognition</button>
     </nav>
   </header>
@@ -109,39 +108,62 @@
       </aside>
     </section>
 
-    <!-- TAB 2: DIGIT OCR -->
+    <!-- TAB 2: DIGIT RECOGNITION -->
     <section id="tab-ocr" class="panel-grid two-col">
       <div class="card">
         <div class="split-head">
           <div>
-            <h2>Handwritten Digit Input (0-9)</h2>
-            <p class="muted">28x28 CNN on 60,000 MNIST samples, or 8x8 Python vs. JS parity check.</p>
+            <h2>Handwritten Digit Recognition</h2>
+            <p class="muted">Draw digits, upload handwritten photos, or test our 28x28 CNN trained on 60,000 MNIST samples.</p>
           </div>
           <select id="ocr-mode">
             <option value="mnist28" selected>MNIST 28x28 (CUDA/CPU)</option>
             <option value="scratch8">8x8 Parity (Py vs JS)</option>
           </select>
         </div>
+
+        <div class="ocr-toolbar">
+          <button type="button" id="ocr-eraser">Mode: Draw</button>
+          <button type="button" id="ocr-undo">Undo</button>
+          <button type="button" id="ocr-clear">Clear</button>
+          <label class="ocr-inline-chk">
+            <input id="ocr-autopred" type="checkbox" checked />
+            Live predict
+          </label>
+          <label class="ocr-inline-range">
+            Brush <span id="ocr-brush-val">1.8</span>
+            <input id="ocr-brush" type="range" min="1.1" max="2.6" step="0.1" value="1.8" />
+          </label>
+        </div>
+
         <div class="ocr-stage">
           <canvas id="ocr-canvas" width="336" height="336"></canvas>
         </div>
+
         <div class="btn-row">
-          <button type="button" id="ocr-predict" class="primary">Run inference</button>
+          <button type="button" id="ocr-predict" class="primary">Predict</button>
           <button type="button" id="ocr-sample">Load test sample</button>
           <button type="button" id="ocr-train-mnist">Train 60k MNIST</button>
-          <button type="button" id="ocr-clear">Clear</button>
+          <button type="button" id="ocr-eval-btn">Evaluate 10k split</button>
         </div>
-        <div id="ocr-mnist-status" class="status-note">Draw a digit or load a sample from the MNIST test set.</div>
+
+        <div class="ocr-upload-row">
+          <label class="stack-label" style="margin:0;">Upload handwritten digit photo (auto-inverts &amp; centers to 28x28)
+            <input id="ocr-upload" type="file" accept="image/*" />
+          </label>
+        </div>
+        <div id="ocr-mnist-status" class="status-note">Draw a digit, upload a photo, or load a sample from MNIST.</div>
       </div>
 
       <div class="card">
         <div class="split-head">
           <div>
-            <h2>Predictions</h2>
-            <p class="muted" id="ocr-subtitle">28x28 PyTorch CNN trained on MNIST</p>
+            <h2>Predictions &amp; Conv2D Layer Inspection</h2>
+            <p class="muted" id="ocr-subtitle">28x28 PyTorch CNN trained on 60,000 MNIST digits</p>
           </div>
           <div class="badge" id="ocr-delta">28x28 mode</div>
         </div>
+
         <div class="pred-hero">
           <div>
             <span class="muted">Predicted Digit</span>
@@ -152,50 +174,24 @@
             <strong id="ocr-js-pred">-</strong>
           </div>
         </div>
+
+        <div id="ocr-top3" class="top3-strip"></div>
         <div id="ocr-bars" class="prob-bars"></div>
+
+        <div id="ocr-conv-section">
+          <h3>Conv1 Activation Maps (Top 8 Filters, 28x28)</h3>
+          <div id="ocr-fmaps" class="fmap-grid-4"></div>
+        </div>
+
+        <div id="ocr-eval-section">
+          <h3>10,000-Sample Test Split Check (Click Any Sample to Load)</h3>
+          <div id="ocr-eval-summary" class="bench-box">Click "Evaluate 10k split" to benchmark accuracy and inspect real test predictions.</div>
+          <div id="ocr-eval-grid" class="eval-grid"></div>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 3: CONV2D INSPECTOR -->
-    <section id="tab-cnn" class="panel-grid two-col">
-      <div class="card">
-        <h2>Input &amp; Perturbations</h2>
-        <div class="controls-inline">
-          <label>Preset Sign
-            <select id="cnn-cls">
-              <option value="0">STOP</option>
-              <option value="1">YIELD</option>
-              <option value="2">SPEED LIMIT</option>
-              <option value="3">TURN RIGHT</option>
-            </select>
-          </label>
-          <label>Upload Custom Image
-            <input id="cnn-upload" type="file" accept="image/*" />
-          </label>
-          <label>Gaussian Noise <span class="val-readout" id="cnn-noise-val">0.06</span>
-            <input id="cnn-noise" type="range" min="0" max="0.35" step="0.02" value="0.06" />
-          </label>
-          <label>Shift X <span class="val-readout" id="cnn-dx-val">0</span>
-            <input id="cnn-dx" type="range" min="-2" max="2" step="1" value="0" />
-          </label>
-          <label>Shift Y <span class="val-readout" id="cnn-dy-val">0</span>
-            <input id="cnn-dy" type="range" min="-2" max="2" step="1" value="0" />
-          </label>
-        </div>
-        <div class="cnn-input-wrap">
-          <canvas id="cnn-input" width="224" height="224"></canvas>
-          <div id="cnn-probs" class="prob-bars"></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>Conv2D + ReLU Feature Maps (6 filters, 14x14)</h2>
-        <p class="muted">Forward activations from pure-Python <code>im2col</code> convolution in <code>nn_scratch.cnn.Conv2D</code>.</p>
-        <div id="cnn-fmaps" class="fmap-grid"></div>
-      </div>
-    </section>
-
-    <!-- TAB 4: LSTM & BENCHMARKS -->
+    <!-- TAB 3: LSTM & BENCHMARKS -->
     <section id="tab-lstm" class="panel-grid two-col">
       <div class="card">
         <h2>Sequence Generation (LSTM)</h2>
@@ -232,7 +228,7 @@
       </div>
     </section>
 
-    <!-- TAB 5: MINIGPT -->
+    <!-- TAB 4: MINIGPT -->
     <section id="tab-gpt" class="panel-grid two-col">
       <div class="card">
         <h2>MiniGPT Autoregressive Transformer</h2>
@@ -269,38 +265,21 @@
       </div>
     </section>
 
-    <!-- TAB 6: TABULAR & EXPORT -->
-    <section id="tab-csv" class="panel-grid two-col">
-      <div class="card">
-        <h2>Tabular CSV Trainer</h2>
-        <p class="muted">Load numeric features with a categorical final column to standardize, train, and quantize.</p>
-        <div class="btn-row">
-          <input id="csv-file" type="file" accept=".csv,text/csv" />
-          <button type="button" id="csv-sample">Load sample CSV</button>
-        </div>
-        <label class="stack-label">CSV Data
-          <textarea id="csv-text" rows="8" placeholder="f1,f2,f3,label"></textarea>
-        </label>
-        <div class="btn-row">
-          <button type="button" id="csv-train" class="primary">Train &amp; quantize</button>
-        </div>
-        <div id="csv-metrics" class="bench-box">Provide CSV data and click Train &amp; quantize.</div>
-      </div>
-
+    <!-- TAB 5: MODEL EXPORT -->
+    <section id="tab-export" class="panel-grid two-col">
       <div class="card">
         <div class="split-head">
           <div>
             <h2>Code Export &amp; INT8 Quantization</h2>
-            <p class="muted">Generate standalone inference source with serialized weights.</p>
+            <p class="muted">Quantize trained neural network weights to signed INT8 (~3.9x smaller) and export standalone inference code.</p>
           </div>
           <div class="badge" id="exp-ratio">INT8: -</div>
         </div>
-        <div class="controls-inline" style="margin-top:10px;">
+        <div class="controls-inline" style="margin-top:14px;">
           <label>Source Model
             <select id="exp-source">
-              <option value="lab">Classifier MLP</option>
+              <option value="lab">Classifier MLP (2D)</option>
               <option value="ocr">Digit OCR MLP (8x8)</option>
-              <option value="csv">Tabular CSV MLP</option>
             </select>
           </label>
           <label>Target Language
@@ -313,14 +292,19 @@
           </label>
         </div>
         <div class="btn-row">
-          <button type="button" id="exp-btn" class="primary">Export code</button>
-          <button type="button" id="exp-copy">Copy</button>
+          <button type="button" id="exp-btn" class="primary">Export &amp; quantize</button>
+          <button type="button" id="exp-copy">Copy code</button>
         </div>
-        <pre id="exp-code" class="code-box">// Select a source model and language, then click Export code.</pre>
+        <div id="exp-summary" class="bench-box">Click "Export &amp; quantize" to inspect FP32 vs. INT8 memory footprint and quantization error.</div>
+      </div>
+
+      <div class="card">
+        <h2>Generated Inference Code</h2>
+        <pre id="exp-code" class="code-box" style="max-height:420px;margin-top:0;">// Select a trained model and target language, then click Export &amp; quantize.</pre>
       </div>
     </section>
 
-    <!-- TAB 7: FACE RECOGNITION -->
+    <!-- TAB 6: FACE RECOGNITION -->
     <section id="tab-face" class="panel-grid two-col">
       <div class="card">
         <div class="split-head">

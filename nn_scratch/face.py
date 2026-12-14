@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import math
 import random
 from typing import Sequence
@@ -10,6 +9,7 @@ from typing import Sequence
 from PIL import Image
 
 from .cnn import Conv2D, Flatten, MaxPool2D
+from .image_utils import decode_rgb_image_bytes
 from .losses import CosineContrastiveLoss
 from .nn import Linear, Module, ReLU, Sequential
 from .optim import AdamW
@@ -27,11 +27,7 @@ def preprocess_face_bytes(
     raw_bytes: bytes, size: int = 24, box: tuple[int, int, int, int] | None = None
 ) -> list[list[list[float]]]:
     """Decode image bytes, optionally crop to (x, y, w, h), resize, and return (3, H, W)."""
-    if len(raw_bytes) > 16 * 1024 * 1024:
-        raise ValueError("Image payload exceeds 16 MB limit")
-    Image.MAX_IMAGE_PIXELS = 25_000_000
-    with Image.open(io.BytesIO(raw_bytes)) as opened:
-        img = opened.convert("RGB")
+    img = decode_rgb_image_bytes(raw_bytes)
     if box is not None:
         x, y, w, h = box
         img = img.crop((x, y, x + w, y + h))

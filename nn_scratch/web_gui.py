@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import base64
 import binascii
-import csv
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import io
 import json
 import math
@@ -18,7 +18,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .accel import backend_status
-from .cnn import Conv2D, Flatten, MaxPool2D
 from .data import (
     StandardScaler,
     make_digits,
@@ -36,7 +35,7 @@ from .face import (
     train_face_encoder_scratch,
 )
 from .losses import CrossEntropyLoss
-from .nn import MLP, Linear, Module, ReLU, ScalarMLP, Sequential
+from .nn import MLP, Linear, Module, ScalarMLP
 from .optim import SGD, AdamW, CosineAnnealingLR, clip_grad_norm_
 from .rnn import LSTM
 from .scalar import Value
@@ -44,7 +43,6 @@ from .tensor import Tensor, no_grad
 from .transformer import MiniGPT
 
 _STATIC_DIR = Path(__file__).resolve().parent / "gui_static"
-_SIGN_NAMES = ["STOP", "YIELD", "SPEED_LIMIT", "TURN_RIGHT"]
 _NOTES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"]
 _FREQS = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25]
 _MAX_REQUEST_BYTES = 16 * 1024 * 1024
@@ -75,47 +73,35 @@ def _decode_b64_bytes(b64_str: str) -> bytes:
     return raw
 
 
-def _make_traffic_sign(cls: int, noise: float, dx: int, dy: int, seed: int = 7):
-    rng = random.Random(seed)
-    sz = 16
-    img = [
-        [[0.1 + rng.gauss(0.0, noise) for _ in range(sz)] for _ in range(sz)]
-        for _ in range(3)
-    ]
-    for y in range(sz):
-        for x in range(sz):
-            cx = (x - dx) - 7.5
-            cy = (y - dy) - 7.5
-            dist = math.hypot(cx, cy)
-            if cls == 0:
-                if abs(cx) + abs(cy) <= 7.5 and max(abs(cx), abs(cy)) <= 5.5:
-                    r, g, b = (0.95, 0.95, 0.95) if abs(cy) < 1.2 else (0.9, 0.12, 0.12)
-                else:
-                    continue
-            elif cls == 1:
-                if -4.5 <= cy <= 5.5 and abs(cx) <= (5.5 - cy) * 0.65:
-                    r, g, b = (0.95, 0.78, 0.1)
-                else:
-                    continue
-            elif cls == 2:
-                if 3.8 <= dist <= 6.2:
-                    r, g, b = (0.9, 0.15, 0.15)
-                elif dist < 3.8:
-                    r, g, b = (0.95, 0.95, 0.95)
-                else:
-                    continue
-            else:
-                if dist <= 6.2:
-                    is_arrow = (abs(cy) < 1.2 and cx < 3.0) or (
-                        cx >= 0.0 and abs(abs(cy) - (3.5 - cx)) < 1.2
-                    )
-                    r, g, b = (0.95, 0.95, 0.95) if is_arrow else (0.12, 0.42, 0.92)
-                else:
-                    continue
-            img[0][y][x] = min(1.0, max(0.0, r + rng.gauss(0.0, noise)))
-            img[1][y][x] = min(1.0, max(0.0, g + rng.gauss(0.0, noise)))
-            img[2][y][x] = min(1.0, max(0.0, b + rng.gauss(0.0, noise)))
-    return img
+def _normalized_authority(authority: str) -> tuple[str, int] | None:
+    """Parse a Host or origin authority, using HTTP's default port."""
+    try:
+        parsed = urlparse(f"//{authority}")
+        if (
+            not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path
+            or parsed.params
+            or parsed.query
+            or parsed.fragment
+            or parsed.hostname is None
+        ):
+            return None
+        return parsed.hostname.rstrip(".").lower(), parsed.port or 80
+    except ValueError:
+        return None
+
+
+def _is_local_request_host(hostname: str) -> bool:
+    """Allow localhost names and IP literals, rejecting DNS rebinding hostnames."""
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        return False
 
 
 class _MusicLSTM(Module):
@@ -133,60 +119,16 @@ def _one_hot_seq(indices: list[int], vocab: int = 8) -> list[list[float]]:
     return [[1.0 if j == idx else 0.0 for j in range(vocab)] for idx in indices]
 
 
-def _parse_csv_dataset(csv_text: str) -> tuple[list[list[float]], list[int], list[str], list[str]]:
-    reader = csv.reader(io.StringIO(csv_text.strip()))
-    rows = [r for r in reader if r and any(c.strip() for c in r)]
-    if len(rows) < 6:
-        raise ValueError("CSV must contain a header and at least 5 data rows")
-
-    # Detect optional header row
-    first_is_header = False
-    for cell in rows[0][:-1]:
-        try:
-            float(cell)
-        except ValueError:
-            first_is_header = True
-            break
-
-    if first_is_header:
-        headers = [h.strip() for h in rows[0]]
-        data_rows = rows[1:]
-    else:
-        headers = [f"f{i}" for i in range(len(rows[0]) - 1)] + ["label"]
-        data_rows = rows
-
-    n_cols = len(data_rows[0])
-    if n_cols < 2:
-        raise ValueError("CSV needs at least 1 feature column and 1 label column")
-
-    x: list[list[float]] = []
-    raw_labels: list[str] = []
-    for r in data_rows:
-        if len(r) != n_cols:
-            raise ValueError("Ragged CSV row length")
-        x.append([float(c) for c in r[:-1]])
-        raw_labels.append(r[-1].strip())
-
-    class_names = sorted(set(raw_labels))
-    if len(class_names) < 2:
-        raise ValueError("Dataset must contain at least 2 distinct classes")
-    label_map = {name: idx for idx, name in enumerate(class_names)}
-    y = [label_map[lbl] for lbl in raw_labels]
-    return x, y, headers[:-1], class_names
-
-
 class GuiState:
-    """Thread-safe holder for Playground, OCR, CNN, LSTM, Transformer, and CSV models."""
+    """Thread-safe holder for Classifier, Digit OCR, LSTM, Transformer, and Face models."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.lab: dict[str, Any] = {}
         self.ocr_model: MLP | None = None
         self.ocr_samples: list[tuple[list[float], int]] = []
-        self.cnn_model: Sequential | None = None
         self.lstm_model: _MusicLSTM | None = None
         self.gpt: dict[str, Any] | None = None
-        self.csv_model: dict[str, Any] | None = None
         self.face_scratch: tuple[FaceEncoderScratch, dict[str, Any]] | None = None
         self.face_tf: Any = None
         self.face_tf_stats: dict[str, Any] | None = None
@@ -424,66 +366,6 @@ class GuiState:
         pred = max(range(10), key=lambda i: probs[i])
         return {"pred": pred, "probs": [round(p, 5) for p in probs]}
 
-    def _ensure_cnn(self) -> Sequential:
-        if self.cnn_model is not None:
-            return self.cnn_model
-        imgs, labels = [], []
-        rng = random.Random(7)
-        for cls in range(4):
-            for s in range(12):
-                dx = rng.choice((-1, 0, 0, 1))
-                dy = rng.choice((-1, 0, 0, 1))
-                imgs.append(_make_traffic_sign(cls, noise=0.07, dx=dx, dy=dy, seed=cls * 100 + s))
-                labels.append(cls)
-
-        model = Sequential(
-            Conv2D(3, 6, kernel_size=3, stride=1, padding=0, seed=42),
-            ReLU(),
-            MaxPool2D(kernel_size=2, stride=2),
-            Flatten(),
-            Linear(6 * 7 * 7, 4, init="xavier", seed=42),
-        )
-        opt = AdamW(model.parameters(), lr=0.025, weight_decay=1e-3)
-        sched = CosineAnnealingLR(opt, T_max=16, eta_min=1e-3)
-        loss_fn = CrossEntropyLoss()
-        bx = Tensor(imgs)
-        for _ in range(16):
-            opt.zero_grad()
-            loss = loss_fn(model(bx), labels)
-            loss.backward()
-            opt.step()
-            sched.step()
-        model.eval()
-        self.cnn_model = model
-        return model
-
-    def cnn_inspect(self, cls: int, noise: float, dx: int, dy: int) -> dict[str, Any]:
-        model = self._ensure_cnn()
-        img = _make_traffic_sign(cls, noise=noise, dx=dx, dy=dy, seed=42)
-        with no_grad():
-            x = Tensor([img])
-            conv_act = model.layers[1](model.layers[0](x))
-            pooled = model.layers[2](conv_act)
-            logits = model.layers[4](model.layers[3](pooled))
-            probs = logits.softmax().data
-
-        fmaps = []
-        spatial = 14 * 14
-        for ch in range(6):
-            raw = conv_act.data[ch * spatial:(ch + 1) * spatial]
-            hi = max(max(raw), 1e-6)
-            fmaps.append([round(v / hi, 3) for v in raw])
-
-        pred_idx = max(range(4), key=lambda i: probs[i])
-        return {
-            "true_name": _SIGN_NAMES[cls],
-            "pred_name": _SIGN_NAMES[pred_idx],
-            "names": _SIGN_NAMES,
-            "probs": [round(p, 4) for p in probs],
-            "image_rgb": img,
-            "feature_maps": fmaps,
-        }
-
     def _ensure_lstm(self) -> _MusicLSTM:
         if self.lstm_model is not None:
             return self.lstm_model
@@ -614,76 +496,8 @@ class GuiState:
             "attn_maps": attn,
         }
 
-    def csv_train_and_export(
-        self, csv_text: str, hidden: int = 24, epochs: int = 45, lang: str = "python"
-    ) -> dict[str, Any]:
-        x_raw, y_raw, feat_names, class_names = _parse_csv_dataset(csv_text)
-        x_tr_raw, y_tr, x_va_raw, y_va = train_val_split(x_raw, y_raw, val_ratio=0.25, seed=42)
-        scaler = StandardScaler()
-        x_tr = scaler.fit_transform(x_tr_raw)
-        x_va = scaler.transform(x_va_raw)
-
-        model = MLP(
-            in_features=len(feat_names),
-            hidden_dims=[hidden, hidden],
-            out_features=len(class_names),
-            activation="gelu",
-            layer_norm=True,
-            seed=42,
-        )
-        opt = AdamW(model.parameters(), lr=0.03, weight_decay=1e-3)
-        sched = CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=1e-3)
-        loss_fn = CrossEntropyLoss(label_smoothing=0.02)
-
-        bx = Tensor(x_tr)
-        bv = Tensor(x_va)
-        for _ in range(max(10, min(120, epochs))):
-            model.train(True)
-            opt.zero_grad()
-            loss_fn(model(bx), y_tr).backward()
-            clip_grad_norm_(model.parameters(), 5.0)
-            opt.step()
-            sched.step()
-
-        model.eval()
-        with no_grad():
-            tr_preds = model(bx).argmax(axis=1)
-            va_logits = model(bv)
-            va_preds = va_logits.argmax(axis=1)
-            va_loss = loss_fn(va_logits, y_va).item()
-
-        tr_acc = sum(1 for p, t in zip(tr_preds, y_tr) if p == t) / max(1, len(y_tr))
-        va_acc = sum(1 for p, t in zip(va_preds, y_va) if p == t) / max(1, len(y_va))
-        self.csv_model = {
-            "model": model,
-            "scaler": scaler,
-            "features": feat_names,
-            "classes": class_names,
-        }
-        q_report = quantize_mlp_report(model)
-        code = export_mlp_code(model, lang, scaler_mean=scaler.mean, scaler_std=scaler.std)
-        return {
-            "samples": len(x_raw),
-            "features": feat_names,
-            "classes": class_names,
-            "train_acc": round(tr_acc, 4),
-            "val_acc": round(va_acc, 4),
-            "val_loss": round(va_loss, 4),
-            "quantization": {
-                "fp32_bytes": q_report["fp32_bytes"],
-                "int8_bytes": q_report["int8_bytes"],
-                "compression_ratio": q_report["compression_ratio"],
-                "max_weight_err": q_report["max_weight_err"],
-            },
-            "exported_code": code,
-        }
-
     def export_active_model(self, source: str, lang: str) -> dict[str, Any]:
-        if source == "csv" and self.csv_model is not None:
-            model = self.csv_model["model"]
-            scaler = self.csv_model["scaler"]
-            mean, std = scaler.mean, scaler.std
-        elif source == "ocr":
+        if source == "ocr":
             model = self._ensure_ocr()
             mean, std = None, None
         else:
@@ -780,31 +594,12 @@ class GuiState:
     def mnist_sample(self) -> dict[str, Any]:
         return self._ensure_mnist_gpu().sample_28x28()
 
-    def cnn_inspect_image(self, b64: str) -> dict[str, Any]:
+    def mnist_predict_image(self, b64: str) -> dict[str, Any]:
         raw = _decode_b64_bytes(b64)
-        img = preprocess_face_bytes(raw, size=16)
-        model = self._ensure_cnn()
-        with no_grad():
-            x = Tensor([img])
-            conv_act = model.layers[1](model.layers[0](x))
-            pooled = model.layers[2](conv_act)
-            logits = model.layers[4](model.layers[3](pooled))
-            probs = logits.softmax().data
-        fmaps = []
-        spatial = 14 * 14
-        for ch in range(6):
-            raw_fm = conv_act.data[ch * spatial:(ch + 1) * spatial]
-            hi = max(max(raw_fm), 1e-6)
-            fmaps.append([round(v / hi, 3) for v in raw_fm])
-        pred_idx = max(range(4), key=lambda i: probs[i])
-        return {
-            "true_name": "Uploaded Image",
-            "pred_name": _SIGN_NAMES[pred_idx],
-            "names": _SIGN_NAMES,
-            "probs": [round(p, 4) for p in probs],
-            "image_rgb": img,
-            "feature_maps": fmaps,
-        }
+        return self._ensure_mnist_gpu().predict_image_bytes(raw)
+
+    def mnist_eval_gallery(self, count: int = 12) -> dict[str, Any]:
+        return self._ensure_mnist_gpu().evaluate_test_gallery(count=count)
 
     def _try_vgg_face(self):
         if self.vgg_face is False:
@@ -969,10 +764,10 @@ class GuiState:
         except ImportError:
             pass
         face_chw = preprocess_face_bytes(raw, size=24, box=bbox)
-        self.custom_faces[clean_name] = face_chw
 
         if vgg is not None:
             vgg_res = vgg.enroll(clean_name, raw)
+            self.custom_faces[clean_name] = face_chw
             return {
                 "enrolled": clean_name,
                 "detected_face_box": vgg_res["detected_face_box"],
@@ -980,6 +775,7 @@ class GuiState:
                 "preview": vgg_res["preview"],
                 "gallery": vgg.list_enrolled(),
             }
+        self.custom_faces[clean_name] = face_chw
         return {
             "enrolled": clean_name,
             "detected_face_box": list(bbox) if bbox is not None else None,
@@ -1115,11 +911,28 @@ def make_handler(state: GuiState):
                 self.send_header("Content-Security-Policy", _CSP_POLICY)
 
         def _is_same_origin(self) -> bool:
+            host_authority = _normalized_authority(self.headers.get("Host", ""))
+            if host_authority is None:
+                return False
+            hostname, port = host_authority
+            if port != int(self.server.server_address[1]) or not _is_local_request_host(hostname):
+                return False
+
             origin = self.headers.get("Origin")
             if not origin:
                 return True
-            host = self.headers.get("Host", "")
-            return bool(host) and urlparse(origin).netloc == host
+            parsed_origin = urlparse(origin)
+            if (
+                parsed_origin.scheme.lower() != "http"
+                or not parsed_origin.netloc
+                or parsed_origin.path
+                or parsed_origin.params
+                or parsed_origin.query
+                or parsed_origin.fragment
+            ):
+                return False
+            origin_authority = _normalized_authority(parsed_origin.netloc)
+            return origin_authority == host_authority
 
         def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
             raw = json.dumps(payload).encode("utf-8")
@@ -1163,6 +976,9 @@ def make_handler(state: GuiState):
             elif path == "/api/mnist/sample":
                 with state.lock:
                     self._send_json(state.mnist_sample())
+            elif path == "/api/mnist/eval":
+                with state.lock:
+                    self._send_json(state.mnist_eval_gallery())
             elif path == "/api/face/gallery":
                 with state.lock:
                     self._send_json(state.face_gallery_list())
@@ -1196,17 +1012,8 @@ def make_handler(state: GuiState):
                         self._send_json(state.mnist_train(int(body.get("epochs", 3))))
                     elif path == "/api/mnist/predict":
                         self._send_json(state.mnist_predict(body["pixels"]))
-                    elif path == "/api/cnn/inspect":
-                        self._send_json(
-                            state.cnn_inspect(
-                                int(body.get("cls", 0)),
-                                float(body.get("noise", 0.06)),
-                                int(body.get("dx", 0)),
-                                int(body.get("dy", 0)),
-                            )
-                        )
-                    elif path == "/api/cnn/inspect_image":
-                        self._send_json(state.cnn_inspect_image(body["b64"]))
+                    elif path == "/api/mnist/predict_image":
+                        self._send_json(state.mnist_predict_image(body["b64"]))
                     elif path == "/api/lstm/generate":
                         self._send_json(
                             state.lstm_generate(
@@ -1226,15 +1033,6 @@ def make_handler(state: GuiState):
                             state.transformer_generate(
                                 str(body.get("prompt", "")),
                                 int(body.get("max_new", 24)),
-                            )
-                        )
-                    elif path == "/api/csv/train":
-                        self._send_json(
-                            state.csv_train_and_export(
-                                str(body["csv"]),
-                                int(body.get("hidden", 24)),
-                                int(body.get("epochs", 45)),
-                                str(body.get("lang", "python")),
                             )
                         )
                     elif path == "/api/export":
