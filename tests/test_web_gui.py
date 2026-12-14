@@ -166,6 +166,8 @@ class TestWebGuiServer(unittest.TestCase):
 
     def test_security_headers_origin_check_and_size_cap(self) -> None:
         with urlopen(f"http://127.0.0.1:{self.port}/") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
             self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(resp.headers.get("X-Frame-Options"), "SAMEORIGIN")
             self.assertIn("script-src 'self'", resp.headers.get("Content-Security-Policy", ""))

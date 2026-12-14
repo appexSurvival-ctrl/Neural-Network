@@ -204,7 +204,9 @@ class RealMnistCUDA:
         if hi < 0.99:
             arr = np.clip(arr / hi, 0.0, 1.0)
 
-        ys, xs = np.nonzero(arr > 0.05)
+        ys, xs = np.nonzero(arr > 0.12)
+        if len(xs) == 0:
+            ys, xs = np.nonzero(arr > 0.05)
         if len(xs) == 0:
             return [0.0] * 784
 
@@ -228,6 +230,9 @@ class RealMnistCUDA:
             (nw, nh), Image.Resampling.BILINEAR
         )
         sub = np.asarray(pil_crop, dtype=np.float32) / 255.0
+        sub_hi = float(sub.max())
+        if 0.05 < sub_hi < 0.99:
+            sub = np.clip(sub / sub_hi, 0.0, 1.0)
         canvas = np.zeros((28, 28), dtype=np.float32)
         ox = (28 - nw) // 2
         oy = (28 - nh) // 2

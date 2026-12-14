@@ -322,7 +322,7 @@ canvas {
   background: var(--canvas-bg);
 }
 
-#lab-canvas, #ocr-canvas { cursor: crosshair; margin: 0 auto; }
+#lab-canvas, #ocr-canvas { cursor: crosshair; margin: 0 auto; touch-action: none; }
 
 .hint {
   margin-top: 12px;
