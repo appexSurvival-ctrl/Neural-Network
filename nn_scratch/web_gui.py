@@ -561,7 +561,7 @@ class GuiState:
             self.mnist_gpu = RealMnistCUDA()
         return self.mnist_gpu
 
-    def mnist_train(self, epochs: int = 3) -> dict[str, Any]:
+    def mnist_train(self, epochs: int = 5) -> dict[str, Any]:
         m = self._ensure_mnist_gpu()
         return m.train(epochs=max(1, min(10, epochs)))
 
@@ -988,7 +988,7 @@ def make_handler(state: GuiState):
                     elif path == "/api/ocr/predict":
                         self._send_json(state.ocr_predict(body["pixels"]))
                     elif path == "/api/mnist/train":
-                        self._send_json(state.mnist_train(int(body.get("epochs", 3))))
+                        self._send_json(state.mnist_train(int(body.get("epochs", 5))))
                     elif path == "/api/mnist/predict":
                         self._send_json(state.mnist_predict(body["pixels"]))
                     elif path == "/api/mnist/predict_image":

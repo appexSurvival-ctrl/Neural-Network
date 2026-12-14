@@ -15,7 +15,7 @@ from gpu_pipeline import RealMnistCUDA, get_gpu_status  # noqa: E402
 def main() -> None:
     print("GPU:", get_gpu_status())
     mnist = RealMnistCUDA()
-    stats = mnist.train(epochs=3, batch_size=256)
+    stats = mnist.train(epochs=5, batch_size=256)
     print(
         f"Real MNIST (60k train / 10k test) on {stats['device']} | "
         f"{stats['params']:,} params | {stats['train_sec']}s | "
