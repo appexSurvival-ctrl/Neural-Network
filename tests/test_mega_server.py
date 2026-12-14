@@ -27,6 +27,7 @@ class TestMegaServer(unittest.TestCase):
             body1 = gzip.decompress(r1.read()).decode("utf-8")
             self.assertEqual(r1.status, 200)
             self.assertEqual(r1.getheader("Content-Encoding"), "gzip")
+            self.assertEqual(r1.getheader("Cache-Control"), "no-store")
             self.assertEqual(r1.getheader("Permissions-Policy"), "camera=(self)")
             self.assertIn("nn-scratch", body1)
 

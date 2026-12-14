@@ -52,7 +52,10 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                 fpath.read_bytes(),
                 ctype,
                 is_head=is_head,
-                extra_headers=[("Permissions-Policy", "camera=(self)")],
+                extra_headers=[
+                    ("Permissions-Policy", "camera=(self)"),
+                    ("Cache-Control", "no-store"),
+                ],
             )
 
         if eff == "GET" and path == "/api/ocr/weights":
