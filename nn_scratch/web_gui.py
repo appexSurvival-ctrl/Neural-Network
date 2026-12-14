@@ -1052,6 +1052,7 @@ def make_handler(state: GuiState):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             self._write_security_headers(is_html=content_type.startswith("text/html"))
             self.end_headers()
             self.wfile.write(data)

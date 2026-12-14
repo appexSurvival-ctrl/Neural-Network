@@ -348,6 +348,14 @@ let ocrPrevPt = null;
 let ocrWeights = null;
 let ocrInitialized = false;
 let ocrLiveTimer = null;
+let ocrPredictSeq = 0;
+
+function cancelOcrLiveTimer() {
+  if (ocrLiveTimer) {
+    clearTimeout(ocrLiveTimer);
+    ocrLiveTimer = null;
+  }
+}
 
 function erfApprox(x) {
   const sign = x >= 0 ? 1 : -1;
@@ -473,16 +481,33 @@ function applyMnistResponse(res) {
 }
 
 async function runOcrPredict() {
+  const seq = ++ocrPredictSeq;
+  const activeGrid = ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8;
+  if (!activeGrid.some((v) => v > 0.02)) {
+    document.getElementById("ocr-py-pred").textContent = "-";
+    document.getElementById("ocr-right-label").textContent =
+      ocrMode === "mnist28" ? "Compute Device" : "Browser JS";
+    document.getElementById("ocr-js-pred").textContent = "-";
+    document.getElementById("ocr-delta").textContent =
+      ocrMode === "mnist28" ? "Draw a digit" : "8x8 mode";
+    renderOcrTop3([]);
+    renderOcrBars(new Array(10).fill(0));
+    document.getElementById("ocr-conv-section").style.display = "none";
+    return;
+  }
   if (ocrMode === "mnist28") {
     const res = await apiPost("/api/mnist/predict", { pixels: ocrGrid28 });
+    if (seq !== ocrPredictSeq) return;
     applyMnistResponse(res);
     return;
   }
   if (!ocrWeights) {
     const wRes = await fetch("/api/ocr/weights");
     ocrWeights = await wRes.json();
+    if (seq !== ocrPredictSeq) return;
   }
   const pyRes = await apiPost("/api/ocr/predict", { pixels: ocrGrid8 });
+  if (seq !== ocrPredictSeq) return;
   const jsProbs = jsForwardOcr(ocrGrid8);
   const jsPred = jsProbs.indexOf(Math.max(...jsProbs));
   const maxDiff = Math.max(...pyRes.probs.map((p, i) => Math.abs(p - jsProbs[i])));
@@ -496,11 +521,14 @@ async function runOcrPredict() {
 }
 
 async function loadOcrSample() {
+  cancelOcrLiveTimer();
   const st = document.getElementById("ocr-mnist-status");
   try {
     if (ocrMode === "mnist28") {
       st.textContent = "Fetching test digit...";
       const s = await (await fetch("/api/mnist/sample")).json();
+      cancelOcrLiveTimer();
+      ++ocrPredictSeq;
       ocrUndoStack.push(ocrGrid28.slice());
       ocrGrid28 = s.pixels.slice();
       renderOcrGrid();
@@ -529,8 +557,8 @@ function getOcrGridPos(clientX, clientY) {
   const dim = ocrMode === "mnist28" ? 28 : 8;
   const rect = ocrCanvas.getBoundingClientRect();
   return [
-    ((clientX - rect.left) / rect.width) * dim,
-    ((clientY - rect.top) / rect.height) * dim,
+    Math.max(0, Math.min(dim, ((clientX - rect.left) / rect.width) * dim)),
+    Math.max(0, Math.min(dim, ((clientY - rect.top) / rect.height) * dim)),
   ];
 }
 
@@ -573,7 +601,11 @@ function paintOcrLine(p0, p1) {
 
 ocrCanvas.addEventListener("pointerdown", (e) => {
   e.preventDefault();
+  cancelOcrLiveTimer();
   ocrDrawing = true;
+  if (ocrCanvas.setPointerCapture) {
+    try { ocrCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+  }
   ocrUndoStack.push((ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8).slice());
   if (ocrUndoStack.length > 20) ocrUndoStack.shift();
   const pt = getOcrGridPos(e.clientX, e.clientY);
@@ -586,13 +618,15 @@ ocrCanvas.addEventListener("pointermove", (e) => {
   paintOcrLine(ocrPrevPt || pt, pt);
   ocrPrevPt = pt;
 });
-window.addEventListener("pointerup", () => {
-  if (ocrDrawing) {
-    ocrDrawing = false;
-    ocrPrevPt = null;
-    if (document.getElementById("ocr-autopred").checked) runOcrPredict();
-  }
-});
+function finishOcrStroke() {
+  if (!ocrDrawing) return;
+  ocrDrawing = false;
+  ocrPrevPt = null;
+  cancelOcrLiveTimer();
+  if (document.getElementById("ocr-autopred").checked) runOcrPredict();
+}
+window.addEventListener("pointerup", finishOcrStroke);
+window.addEventListener("pointercancel", finishOcrStroke);
 
 document.getElementById("ocr-brush").addEventListener("input", (e) => {
   document.getElementById("ocr-brush-val").textContent = e.target.value;
@@ -603,6 +637,7 @@ document.getElementById("ocr-eraser").addEventListener("click", (e) => {
 });
 document.getElementById("ocr-undo").addEventListener("click", () => {
   if (!ocrUndoStack.length) return;
+  cancelOcrLiveTimer();
   const prev = ocrUndoStack.pop();
   if (ocrMode === "mnist28" && prev.length === 784) ocrGrid28 = prev;
   else if (ocrMode === "scratch8" && prev.length === 64) ocrGrid8 = prev;
@@ -631,6 +666,7 @@ document.getElementById("ocr-train-mnist").addEventListener("click", (e) => {
 document.getElementById("ocr-predict").addEventListener("click", runOcrPredict);
 document.getElementById("ocr-sample").addEventListener("click", loadOcrSample);
 document.getElementById("ocr-clear").addEventListener("click", () => {
+  cancelOcrLiveTimer();
   ocrUndoStack.push((ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8).slice());
   if (ocrMode === "mnist28") ocrGrid28.fill(0);
   else ocrGrid8.fill(0);
@@ -651,6 +687,8 @@ document.getElementById("ocr-upload").addEventListener("change", (e) => {
         ocrMode = "mnist28";
         document.getElementById("ocr-mode").value = "mnist28";
       }
+      cancelOcrLiveTimer();
+      ++ocrPredictSeq;
       ocrUndoStack.push(ocrGrid28.slice());
       ocrGrid28 = res.pixels.slice();
       renderOcrGrid();
@@ -695,7 +733,9 @@ document.getElementById("ocr-eval-btn").addEventListener("click", (e) => {
       card.onclick = () => {
         ocrMode = "mnist28";
         document.getElementById("ocr-mode").value = "mnist28";
-        ocrUndoStack.push(ocrGrid28.slice());
+        cancelOcrLiveTimer();
+      ++ocrPredictSeq;
+      ocrUndoStack.push(ocrGrid28.slice());
         ocrGrid28 = s.pixels.slice();
         renderOcrGrid();
         runOcrPredict();
