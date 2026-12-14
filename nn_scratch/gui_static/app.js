@@ -92,7 +92,6 @@ document.querySelectorAll(".tab").forEach((btn) => {
     btn.classList.add("active");
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
     if (btn.dataset.tab === "ocr" && !ocrInitialized) initOcr();
-    if (btn.dataset.tab === "cnn" && !cnnLoaded) refreshCnn();
     if (btn.dataset.tab === "face" && !faceLoaded) initFaceTab();
   });
 });
@@ -336,15 +335,19 @@ labCanvas.addEventListener("click", async (e) => {
   renderLab(snap);
 });
 
-// ================= TAB 2: DIGIT OCR =================
+// ================= TAB 2: DIGIT RECOGNITION =================
 const ocrCanvas = document.getElementById("ocr-canvas");
 const ocrCtx = ocrCanvas.getContext("2d");
 let ocrMode = "mnist28";
 let ocrGrid28 = new Array(784).fill(0);
 let ocrGrid8 = new Array(64).fill(0);
+let ocrUndoStack = [];
 let ocrDrawing = false;
+let ocrEraser = false;
+let ocrPrevPt = null;
 let ocrWeights = null;
 let ocrInitialized = false;
+let ocrLiveTimer = null;
 
 function erfApprox(x) {
   const sign = x >= 0 ? 1 : -1;
@@ -407,14 +410,72 @@ function renderOcrBars(probs) {
     .join("");
 }
 
+function renderOcrTop3(top3) {
+  const box = document.getElementById("ocr-top3");
+  if (!top3 || !top3.length) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = top3
+    .map((item, idx) => `<span class="top3-chip">#${idx + 1}: Digit ${item.digit} (${(item.prob * 100).toFixed(1)}%)</span>`)
+    .join("");
+}
+
+function renderMnistFeatureMaps(fmaps, filterIndices) {
+  const sec = document.getElementById("ocr-conv-section");
+  const grid = document.getElementById("ocr-fmaps");
+  if (!fmaps || !fmaps.length) {
+    sec.style.display = "none";
+    return;
+  }
+  sec.style.display = "block";
+  grid.innerHTML = "";
+  fmaps.forEach((fm, idx) => {
+    const card = document.createElement("div");
+    card.className = "fmap-card";
+    const fc = document.createElement("canvas");
+    fc.width = 56;
+    fc.height = 56;
+    const fctx = fc.getContext("2d");
+    const mOff = document.createElement("canvas");
+    mOff.width = 28;
+    mOff.height = 28;
+    const moctx = mOff.getContext("2d");
+    const mImg = moctx.createImageData(28, 28);
+    for (let i = 0; i < 784; i++) {
+      const v = fm[i];
+      mImg.data[i * 4] = Math.round(20 + 220 * v);
+      mImg.data[i * 4 + 1] = Math.round(35 + 185 * Math.sqrt(v));
+      mImg.data[i * 4 + 2] = Math.round(70 + 180 * (1 - 0.35 * v));
+      mImg.data[i * 4 + 3] = 255;
+    }
+    moctx.putImageData(mImg, 0, 0);
+    fctx.imageSmoothingEnabled = false;
+    fctx.drawImage(mOff, 0, 0, 56, 56);
+    const label = document.createElement("span");
+    const fIdx = filterIndices && filterIndices[idx] !== undefined ? filterIndices[idx] : idx;
+    label.textContent = `Conv1 #${fIdx}`;
+    card.appendChild(fc);
+    card.appendChild(label);
+    grid.appendChild(card);
+  });
+}
+
+function applyMnistResponse(res) {
+  document.getElementById("ocr-py-pred").textContent = res.pred;
+  document.getElementById("ocr-right-label").textContent = "Compute Device";
+  document.getElementById("ocr-js-pred").textContent = String(res.device || "cpu").toUpperCase();
+  const lat = res.latency_ms !== undefined ? ` · ${res.latency_ms} ms` : "";
+  document.getElementById("ocr-delta").textContent = `Conf ${(Math.max(...res.probs) * 100).toFixed(1)}%${lat}`;
+  renderOcrTop3(res.top3 || []);
+  renderOcrBars(res.probs);
+  renderMnistFeatureMaps(res.feature_maps || [], res.filter_indices || []);
+}
+
 async function runOcrPredict() {
   if (ocrMode === "mnist28") {
     const res = await apiPost("/api/mnist/predict", { pixels: ocrGrid28 });
-    document.getElementById("ocr-py-pred").textContent = res.pred;
-    document.getElementById("ocr-right-label").textContent = "Compute Device";
-    document.getElementById("ocr-js-pred").textContent = res.device.toUpperCase();
-    document.getElementById("ocr-delta").textContent = `Conf ${(Math.max(...res.probs) * 100).toFixed(1)}%`;
-    renderOcrBars(res.probs);
+    applyMnistResponse(res);
     return;
   }
   if (!ocrWeights) {
@@ -429,7 +490,9 @@ async function runOcrPredict() {
   document.getElementById("ocr-right-label").textContent = "Browser JS";
   document.getElementById("ocr-js-pred").textContent = jsPred;
   document.getElementById("ocr-delta").textContent = `max delta ${maxDiff.toExponential(2)}`;
+  renderOcrTop3([]);
   renderOcrBars(pyRes.probs);
+  document.getElementById("ocr-conv-section").style.display = "none";
 }
 
 async function loadOcrSample() {
@@ -438,6 +501,7 @@ async function loadOcrSample() {
     if (ocrMode === "mnist28") {
       st.textContent = "Fetching test digit...";
       const s = await (await fetch("/api/mnist/sample")).json();
+      ocrUndoStack.push(ocrGrid28.slice());
       ocrGrid28 = s.pixels.slice();
       renderOcrGrid();
       await runOcrPredict();
@@ -446,6 +510,7 @@ async function loadOcrSample() {
     }
     const wRes = await fetch("/api/ocr/weights");
     ocrWeights = await wRes.json();
+    ocrUndoStack.push(ocrGrid8.slice());
     ocrGrid8 = ocrWeights.sample_x.slice();
     renderOcrGrid();
     await runOcrPredict();
@@ -460,35 +525,97 @@ async function initOcr() {
   await loadOcrSample();
 }
 
-function paintOcr(e) {
+function getOcrGridPos(clientX, clientY) {
+  const dim = ocrMode === "mnist28" ? 28 : 8;
+  const rect = ocrCanvas.getBoundingClientRect();
+  return [
+    ((clientX - rect.left) / rect.width) * dim,
+    ((clientY - rect.top) / rect.height) * dim,
+  ];
+}
+
+function stampOcrBrush(cx, cy) {
   const dim = ocrMode === "mnist28" ? 28 : 8;
   const grid = ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8;
-  const radius = ocrMode === "mnist28" ? 1.85 : 1.05;
-  const rect = ocrCanvas.getBoundingClientRect();
-  const cx = ((e.clientX - rect.left) / rect.width) * dim;
-  const cy = ((e.clientY - rect.top) / rect.height) * dim;
+  const baseRadius = Number(document.getElementById("ocr-brush").value) || 1.8;
+  const radius = ocrMode === "mnist28" ? baseRadius : Math.max(0.9, baseRadius * 0.6);
   for (let r = 0; r < dim; r++) {
     for (let c = 0; c < dim; c++) {
       const d = Math.hypot(c + 0.5 - cx, r + 0.5 - cy);
       if (d < radius) {
-        const val = Math.max(0, 1.0 - (d / radius) * 0.75);
-        grid[r * dim + c] = Math.min(1.0, Math.max(grid[r * dim + c], val));
+        if (ocrEraser) {
+          grid[r * dim + c] = 0;
+        } else {
+          const val = Math.max(0, 1.0 - (d / radius) * 0.72);
+          grid[r * dim + c] = Math.min(1.0, Math.max(grid[r * dim + c], val));
+        }
       }
     }
   }
-  renderOcrGrid();
 }
 
-ocrCanvas.addEventListener("mousedown", (e) => { ocrDrawing = true; paintOcr(e); });
-ocrCanvas.addEventListener("mousemove", (e) => { if (ocrDrawing) paintOcr(e); });
-window.addEventListener("mouseup", () => { if (ocrDrawing) { ocrDrawing = false; runOcrPredict(); } });
+function paintOcrLine(p0, p1) {
+  const dist = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  const steps = Math.max(1, Math.ceil(dist * 3));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    stampOcrBrush(p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t);
+  }
+  renderOcrGrid();
+  if (document.getElementById("ocr-autopred").checked && !ocrLiveTimer) {
+    ocrLiveTimer = setTimeout(() => {
+      ocrLiveTimer = null;
+      runOcrPredict();
+    }, 90);
+  }
+}
+
+ocrCanvas.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  ocrDrawing = true;
+  ocrUndoStack.push((ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8).slice());
+  if (ocrUndoStack.length > 20) ocrUndoStack.shift();
+  const pt = getOcrGridPos(e.clientX, e.clientY);
+  ocrPrevPt = pt;
+  paintOcrLine(pt, pt);
+});
+ocrCanvas.addEventListener("pointermove", (e) => {
+  if (!ocrDrawing) return;
+  const pt = getOcrGridPos(e.clientX, e.clientY);
+  paintOcrLine(ocrPrevPt || pt, pt);
+  ocrPrevPt = pt;
+});
+window.addEventListener("pointerup", () => {
+  if (ocrDrawing) {
+    ocrDrawing = false;
+    ocrPrevPt = null;
+    if (document.getElementById("ocr-autopred").checked) runOcrPredict();
+  }
+});
+
+document.getElementById("ocr-brush").addEventListener("input", (e) => {
+  document.getElementById("ocr-brush-val").textContent = e.target.value;
+});
+document.getElementById("ocr-eraser").addEventListener("click", (e) => {
+  ocrEraser = !ocrEraser;
+  e.currentTarget.textContent = ocrEraser ? "Mode: Erase" : "Mode: Draw";
+});
+document.getElementById("ocr-undo").addEventListener("click", () => {
+  if (!ocrUndoStack.length) return;
+  const prev = ocrUndoStack.pop();
+  if (ocrMode === "mnist28" && prev.length === 784) ocrGrid28 = prev;
+  else if (ocrMode === "scratch8" && prev.length === 64) ocrGrid8 = prev;
+  renderOcrGrid();
+  runOcrPredict();
+});
 
 document.getElementById("ocr-mode").addEventListener("change", (e) => {
   ocrMode = e.target.value;
   document.getElementById("ocr-subtitle").textContent =
     ocrMode === "mnist28"
-      ? "28x28 PyTorch CNN trained on MNIST"
+      ? "28x28 PyTorch CNN trained on 60,000 MNIST digits"
       : "Shared 8x8 MLP weights evaluated in Python and browser JS";
+  document.getElementById("ocr-eval-section").style.display = ocrMode === "mnist28" ? "block" : "none";
   loadOcrSample();
 });
 document.getElementById("ocr-train-mnist").addEventListener("click", (e) => {
@@ -503,108 +630,82 @@ document.getElementById("ocr-train-mnist").addEventListener("click", (e) => {
 document.getElementById("ocr-predict").addEventListener("click", runOcrPredict);
 document.getElementById("ocr-sample").addEventListener("click", loadOcrSample);
 document.getElementById("ocr-clear").addEventListener("click", () => {
+  ocrUndoStack.push((ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8).slice());
   if (ocrMode === "mnist28") ocrGrid28.fill(0);
   else ocrGrid8.fill(0);
   renderOcrGrid();
   runOcrPredict();
 });
 
-// ================= TAB 3: CONV2D INSPECTOR =================
-let cnnLoaded = false;
-
-function renderCnnResponse(res) {
-  const c = document.getElementById("cnn-input");
-  const ctx = c.getContext("2d");
-  const off = document.createElement("canvas");
-  off.width = 16;
-  off.height = 16;
-  const octx = off.getContext("2d");
-  const img = octx.createImageData(16, 16);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const idx = (y * 16 + x) * 4;
-      img.data[idx] = Math.round(res.image_rgb[0][y][x] * 255);
-      img.data[idx + 1] = Math.round(res.image_rgb[1][y][x] * 255);
-      img.data[idx + 2] = Math.round(res.image_rgb[2][y][x] * 255);
-      img.data[idx + 3] = 255;
-    }
-  }
-  octx.putImageData(img, 0, 0);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(off, 0, 0, c.width, c.height);
-
-  document.getElementById("cnn-probs").innerHTML = res.probs
-    .map(
-      (p, i) => `<div class="bar-row">
-        <span>${escapeHtml(res.names[i])}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
-        <span>${(p * 100).toFixed(1)}%</span>
-      </div>`
-    )
-    .join("");
-
-  const grid = document.getElementById("cnn-fmaps");
-  grid.innerHTML = "";
-  res.feature_maps.forEach((fm, idx) => {
-    const card = document.createElement("div");
-    card.className = "fmap-card";
-    const fc = document.createElement("canvas");
-    fc.width = 98;
-    fc.height = 98;
-    const fctx = fc.getContext("2d");
-    const mOff = document.createElement("canvas");
-    mOff.width = 14;
-    mOff.height = 14;
-    const moctx = mOff.getContext("2d");
-    const mImg = moctx.createImageData(14, 14);
-    for (let i = 0; i < 196; i++) {
-      const v = fm[i];
-      mImg.data[i * 4] = Math.round(24 + 210 * v);
-      mImg.data[i * 4 + 1] = Math.round(36 + 175 * Math.sqrt(v));
-      mImg.data[i * 4 + 2] = Math.round(78 + 170 * (1 - 0.35 * v));
-      mImg.data[i * 4 + 3] = 255;
-    }
-    moctx.putImageData(mImg, 0, 0);
-    fctx.imageSmoothingEnabled = false;
-    fctx.drawImage(mOff, 0, 0, 98, 98);
-    const label = document.createElement("span");
-    label.textContent = `Filter ${idx + 1}`;
-    card.appendChild(fc);
-    card.appendChild(label);
-    grid.appendChild(card);
-  });
-}
-
-async function refreshCnn() {
-  cnnLoaded = true;
-  const cls = Number(document.getElementById("cnn-cls").value);
-  const noise = Number(document.getElementById("cnn-noise").value);
-  const dx = Number(document.getElementById("cnn-dx").value);
-  const dy = Number(document.getElementById("cnn-dy").value);
-  document.getElementById("cnn-noise-val").textContent = noise.toFixed(2);
-  document.getElementById("cnn-dx-val").textContent = dx;
-  document.getElementById("cnn-dy-val").textContent = dy;
-
-  const res = await apiPost("/api/cnn/inspect", { cls, noise, dx, dy });
-  renderCnnResponse(res);
-}
-
-document.getElementById("cnn-upload").addEventListener("change", (e) => {
+document.getElementById("ocr-upload").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  const st = document.getElementById("ocr-mnist-status");
   const reader = new FileReader();
   reader.onload = async () => {
-    const res = await apiPost("/api/cnn/inspect_image", { b64: reader.result });
-    renderCnnResponse(res);
+    try {
+      st.textContent = "Preprocessing digit photo and running CNN...";
+      const res = await apiPost("/api/mnist/predict_image", { b64: reader.result });
+      if (ocrMode !== "mnist28") {
+        ocrMode = "mnist28";
+        document.getElementById("ocr-mode").value = "mnist28";
+      }
+      ocrUndoStack.push(ocrGrid28.slice());
+      ocrGrid28 = res.pixels.slice();
+      renderOcrGrid();
+      applyMnistResponse(res);
+      st.textContent = `Uploaded digit -> Pred: ${res.pred} (${(Math.max(...res.probs) * 100).toFixed(1)}%${res.inverted ? ", auto-inverted" : ""})`;
+    } catch (err) {
+      st.textContent = `Upload error: ${err.message}`;
+    }
   };
   reader.readAsDataURL(file);
 });
 
-["cnn-cls", "cnn-noise", "cnn-dx", "cnn-dy"].forEach((id) => {
-  document.getElementById(id).addEventListener("input", refreshCnn);
+document.getElementById("ocr-eval-btn").addEventListener("click", (e) => {
+  const box = document.getElementById("ocr-eval-summary");
+  const grid = document.getElementById("ocr-eval-grid");
+  withBusy(e.currentTarget, "Evaluating...", async () => {
+    box.textContent = "Running inference across 10,000 unseen MNIST test digits...";
+    const res = await (await fetch("/api/mnist/eval")).json();
+    box.innerHTML =
+      `Tested <strong>${res.total_tested.toLocaleString()}</strong> real digits on <code>${escapeHtml(res.device)}</code> in <strong>${res.eval_ms} ms</strong> &middot; ` +
+      `Test Accuracy: <strong>${(res.test_acc * 100).toFixed(2)}%</strong>`;
+    grid.innerHTML = "";
+    (res.samples || []).forEach((s) => {
+      const card = document.createElement("div");
+      card.className = s.correct ? "eval-card" : "eval-card miss";
+      const cv = document.createElement("canvas");
+      cv.width = 28;
+      cv.height = 28;
+      const ctx = cv.getContext("2d");
+      const img = ctx.createImageData(28, 28);
+      for (let i = 0; i < 784; i++) {
+        const v = Math.round((s.pixels[i] || 0) * 255);
+        img.data[i * 4] = v;
+        img.data[i * 4 + 1] = v;
+        img.data[i * 4 + 2] = v;
+        img.data[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      const lbl = document.createElement("span");
+      lbl.textContent = s.correct ? `P:${s.pred} (${(s.conf * 100).toFixed(0)}%)` : `P:${s.pred} / T:${s.true_label}`;
+      card.append(cv, lbl);
+      card.onclick = () => {
+        ocrMode = "mnist28";
+        document.getElementById("ocr-mode").value = "mnist28";
+        ocrUndoStack.push(ocrGrid28.slice());
+        ocrGrid28 = s.pixels.slice();
+        renderOcrGrid();
+        runOcrPredict();
+        document.getElementById("ocr-mnist-status").textContent = `Loaded evaluated test digit (true label: ${s.true_label})`;
+      };
+      grid.appendChild(card);
+    });
+  }, box);
 });
 
-// ================= TAB 4: LSTM & BENCHMARKS =================
+// ================= TAB 3: LSTM & BENCHMARKS =================
 const NOTE_NAMES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"];
 const NOTE_FREQS = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25];
 let seedNotes = [0, 2, 4, 7];
@@ -695,7 +796,7 @@ document.getElementById("bench-run").addEventListener("click", (e) => {
   }, box);
 });
 
-// ================= TAB 5: MINIGPT =================
+// ================= TAB 4: MINIGPT =================
 function drawAttentionHeatmap(canvasId, mat, tokens) {
   const c = document.getElementById(canvasId);
   const ctx = c.getContext("2d");
@@ -757,45 +858,15 @@ document.getElementById("gpt-gen").addEventListener("click", (e) => {
   }, out);
 });
 
-// ================= TAB 6: TABULAR & EXPORT =================
-const SAMPLE_CSV = [
-  "sepal_len,sepal_wid,petal_len,species",
-  "5.1,3.5,1.4,setosa", "4.9,3.0,1.4,setosa", "5.4,3.9,1.7,setosa", "4.6,3.4,1.4,setosa",
-  "5.0,3.6,1.4,setosa", "4.8,3.1,1.6,setosa", "5.2,3.5,1.5,setosa", "4.7,3.2,1.3,setosa",
-  "7.0,3.2,4.7,versicolor", "6.4,3.2,4.5,versicolor", "6.9,3.1,4.9,versicolor", "5.5,2.3,4.0,versicolor",
-  "6.5,2.8,4.6,versicolor", "5.7,2.8,4.5,versicolor", "6.3,3.3,4.7,versicolor", "5.8,2.7,4.1,versicolor",
-  "6.3,3.3,6.0,virginica", "5.8,2.7,5.1,virginica", "7.1,3.0,5.9,virginica", "6.5,3.0,5.8,virginica",
-  "7.6,3.0,6.6,virginica", "6.7,2.5,5.8,virginica", "7.2,3.6,6.1,virginica", "6.4,2.8,5.6,virginica",
-].join("\n");
-
-document.getElementById("csv-sample").addEventListener("click", () => {
-  document.getElementById("csv-text").value = SAMPLE_CSV;
-});
-document.getElementById("csv-file").addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => { document.getElementById("csv-text").value = reader.result; };
-  reader.readAsText(file);
-});
-
+// ================= TAB 5: MODEL EXPORT =================
 function renderQuantExport(data) {
   const q = data.quantization;
   document.getElementById("exp-ratio").textContent = `INT8 ${q.compression_ratio}x (${q.fp32_bytes}B -> ${q.int8_bytes}B)`;
+  document.getElementById("exp-summary").innerHTML =
+    `FP32 size: <strong>${q.fp32_bytes} B</strong> &middot; INT8 size: <strong>${q.int8_bytes} B</strong> &middot; ` +
+    `Compression: <strong>${q.compression_ratio}x</strong> &middot; Max quant error: <code>${q.max_weight_err}</code>`;
   document.getElementById("exp-code").textContent = data.exported_code;
 }
-
-document.getElementById("csv-train").addEventListener("click", (e) => {
-  const csv = document.getElementById("csv-text").value;
-  const lang = document.getElementById("exp-lang").value;
-  const box = document.getElementById("csv-metrics");
-  withBusy(e.currentTarget, "Training...", async () => {
-    const res = await apiPost("/api/csv/train", { csv, hidden: 24, epochs: 45, lang });
-    box.innerHTML = `Samples: <strong>${res.samples}</strong> &middot; Features: <code>${escapeHtml(res.features.join(", "))}</code> &middot; Classes: <code>${escapeHtml(res.classes.join(", "))}</code><br/>Train acc: <strong>${(res.train_acc * 100).toFixed(1)}%</strong> &middot; Val acc: <strong>${(res.val_acc * 100).toFixed(1)}%</strong>`;
-    document.getElementById("exp-source").value = "csv";
-    renderQuantExport(res);
-  }, box);
-});
 
 document.getElementById("exp-btn").addEventListener("click", (e) => {
   const source = document.getElementById("exp-source").value;
@@ -811,10 +882,10 @@ document.getElementById("exp-copy").addEventListener("click", async () => {
   const text = document.getElementById("exp-code").textContent;
   await navigator.clipboard.writeText(text);
   document.getElementById("exp-copy").textContent = "Copied";
-  setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy"; }, 1200);
+  setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy code"; }, 1200);
 });
 
-// ================= TAB 7: FACE RECOGNITION =================
+// ================= TAB 6: FACE RECOGNITION =================
 let faceLoaded = false;
 let faceUploadA = null;
 let faceUploadB = null;

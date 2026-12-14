@@ -355,7 +355,79 @@ canvas {
 .health-item.vanishing { border-left-color: var(--warn); background: var(--warn-soft); }
 .health-item.exploding { border-left-color: var(--danger); background: var(--danger-soft); }
 
-.ocr-stage { display: flex; justify-content: center; margin: 14px 0; }
+.ocr-stage { display: flex; justify-content: center; margin: 12px 0; }
+.ocr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.ocr-inline-chk, .ocr-inline-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.ocr-inline-range input[type="range"] { width: 72px; margin: 0; }
+.ocr-upload-row {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.top3-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 8px;
+}
+.top3-chip {
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+.fmap-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.eval-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.eval-card {
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ok);
+  border-radius: 6px;
+  padding: 5px;
+  text-align: center;
+  cursor: pointer;
+}
+.eval-card.miss { border-left-color: var(--danger); }
+.eval-card canvas { margin: 0 auto 4px; width: 42px; height: 42px; }
+.eval-card span {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text);
+}
+@media (max-width: 680px) {
+  .fmap-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .eval-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .split-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .split-head select { flex-shrink: 0; white-space: nowrap; }
 

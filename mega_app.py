@@ -68,6 +68,10 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
             with state.lock:
                 return _json_response(state.mnist_sample(), is_head=is_head)
 
+        if eff == "GET" and path == "/api/mnist/eval":
+            with state.lock:
+                return _json_response(state.mnist_eval_gallery(), is_head=is_head)
+
         if eff == "GET" and path == "/api/face/gallery":
             with state.lock:
                 return _json_response(state.face_gallery_list(), is_head=is_head)
@@ -97,17 +101,8 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                         )
                     if path == "/api/mnist/predict":
                         return _json_response(state.mnist_predict(body["pixels"]))
-                    if path == "/api/cnn/inspect_image":
-                        return _json_response(state.cnn_inspect_image(body["b64"]))
-                    if path == "/api/cnn/inspect":
-                        return _json_response(
-                            state.cnn_inspect(
-                                int(body.get("cls", 0)),
-                                float(body.get("noise", 0.06)),
-                                int(body.get("dx", 0)),
-                                int(body.get("dy", 0)),
-                            )
-                        )
+                    if path == "/api/mnist/predict_image":
+                        return _json_response(state.mnist_predict_image(body["b64"]))
                     if path == "/api/lstm/generate":
                         return _json_response(
                             state.lstm_generate(
@@ -127,15 +122,6 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                             state.transformer_generate(
                                 str(body.get("prompt", "")),
                                 int(body.get("max_new", 24)),
-                            )
-                        )
-                    if path == "/api/csv/train":
-                        return _json_response(
-                            state.csv_train_and_export(
-                                str(body["csv"]),
-                                int(body.get("hidden", 24)),
-                                int(body.get("epochs", 45)),
-                                str(body.get("lang", "python")),
                             )
                         )
                     if path == "/api/export":

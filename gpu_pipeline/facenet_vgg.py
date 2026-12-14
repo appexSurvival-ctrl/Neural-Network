@@ -12,6 +12,8 @@ from typing import Any
 
 from PIL import Image
 
+from nn_scratch.image_utils import decode_rgb_image_bytes
+
 
 def _pil_to_b64_jpeg(img: Image.Image, size: int = 160) -> str:
     resized = img.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
@@ -100,11 +102,7 @@ class FaceNetVGGFace2:
         self, raw_bytes: bytes
     ) -> tuple[list[float], str, tuple[int, int, list[dict[str, Any]]]]:
         """Detect face via MTCNN, align to 160x160, embed to 512-D, return preview & detections."""
-        if len(raw_bytes) > 16 * 1024 * 1024:
-            raise ValueError("Image payload exceeds 16 MB limit")
-        Image.MAX_IMAGE_PIXELS = 25_000_000
-        with Image.open(io.BytesIO(raw_bytes)) as opened:
-            img = opened.convert("RGB")
+        img = decode_rgb_image_bytes(raw_bytes)
         if max(img.size) > 1920:
             img.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
         boxes, probs, landmarks = self.mtcnn.detect(img, landmarks=True)

@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from gpu_pipeline import FacePipelineCUDA, RealMnistCUDA, benchmark_cuda_vs_cpu, get_gpu_status
 
@@ -31,10 +31,23 @@ class TestGpuPipeline(unittest.TestCase):
 
     def test_real_mnist_cuda_model_forward(self) -> None:
         mnist = RealMnistCUDA()
-        mnist.trained = True  # Skip network download in CI if cache absent; test CUDA forward
+        mnist.trained = True  # Skip network download in CI if cache absent; test forward pass
         out = mnist.predict_28x28([0.0] * 784)
         self.assertIn(out["pred"], range(10))
         self.assertAlmostEqual(sum(out["probs"]), 1.0, places=3)
+        self.assertEqual(len(out["feature_maps"]), 8)
+        self.assertEqual(len(out["feature_maps"][0]), 784)
+        self.assertEqual(len(out["top3"]), 3)
+
+        photo = Image.new("RGB", (80, 80), color=(245, 245, 245))
+        ImageDraw.Draw(photo).line([(40, 14), (40, 66)], fill=(15, 15, 15), width=8)
+        pbuf = io.BytesIO()
+        photo.save(pbuf, format="PNG")
+        img_out = mnist.predict_image_bytes(pbuf.getvalue())
+        self.assertTrue(img_out["inverted"])
+        self.assertEqual(len(img_out["pixels"]), 784)
+        self.assertGreater(max(img_out["pixels"]), 0.5)
+        self.assertEqual(len(img_out["feature_maps"]), 8)
 
     def test_vggface2_when_available(self) -> None:
         try:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import threading
 import unittest
 from urllib.error import HTTPError
@@ -62,7 +63,7 @@ class TestWebGuiServer(unittest.TestCase):
         pt_res = self._post("/api/lab/point", {"x": 0.25, "y": -0.25, "label": 1})
         self.assertEqual(len(pt_res["points"]), before + 1)
 
-    def test_transformer_csv_and_export_endpoints(self) -> None:
+    def test_transformer_and_export_endpoints(self) -> None:
         tr = self._post(
             "/api/transformer/train",
             {"text": "abcabcabcabc ", "steps": 45},
@@ -73,17 +74,9 @@ class TestWebGuiServer(unittest.TestCase):
         gen = self._post("/api/transformer/generate", {"prompt": "abc", "max_new": 8})
         self.assertGreaterEqual(len(gen["generated"]), 11)
 
-        csv_data = "\n".join([
-            "a,b,cls",
-            "0.1,0.2,low", "0.2,0.1,low", "0.15,0.25,low", "0.3,0.1,low",
-            "2.1,2.2,high", "2.3,2.0,high", "2.0,2.4,high", "2.2,2.1,high",
-        ])
-        csv_res = self._post(
-            "/api/csv/train", {"csv": csv_data, "hidden": 12, "epochs": 30, "lang": "javascript"}
-        )
-        self.assertEqual(csv_res["samples"], 8)
-        self.assertGreater(csv_res["quantization"]["compression_ratio"], 2.0)
-        self.assertIn("function predict", csv_res["exported_code"])
+        ocr_exp = self._post("/api/export", {"source": "ocr", "lang": "javascript"})
+        self.assertGreater(ocr_exp["quantization"]["compression_ratio"], 2.0)
+        self.assertIn("function predict", ocr_exp["exported_code"])
 
         exp_res = self._post("/api/export", {"source": "lab", "lang": "python"})
         self.assertIn("def predict", exp_res["exported_code"])
@@ -141,14 +134,10 @@ class TestWebGuiServer(unittest.TestCase):
         gal = json.loads(self._get("/api/face/gallery").decode("utf-8"))
         self.assertIn("enrolled", gal)
 
-        img_cnn = self._post("/api/cnn/inspect_image", {"b64": b64_img})
-        self.assertEqual(img_cnn["true_name"], "Uploaded Image")
-        self.assertEqual(len(img_cnn["feature_maps"]), 6)
-
         # Clean up test entry from persisted gallery if VGGFace2 was initialized
         self._post("/api/face/gallery/remove", {"name": "LiveTester"})
 
-    def test_ocr_cnn_lstm_and_benchmark_endpoints(self) -> None:
+    def test_ocr_lstm_and_benchmark_endpoints(self) -> None:
         weights = json.loads(self._get("/api/ocr/weights").decode("utf-8"))
         self.assertEqual(len(weights["layers"]), 3)
         self.assertEqual(len(weights["sample_x"]), 64)
@@ -158,10 +147,22 @@ class TestWebGuiServer(unittest.TestCase):
         self.assertEqual(len(pred["probs"]), 10)
         self.assertAlmostEqual(sum(pred["probs"]), 1.0, places=3)
 
-        cnn = self._post("/api/cnn/inspect", {"cls": 0, "noise": 0.05, "dx": 0, "dy": 0})
-        self.assertEqual(cnn["true_name"], "STOP")
-        self.assertEqual(len(cnn["feature_maps"]), 6)
-        self.assertEqual(len(cnn["feature_maps"][0]), 196)
+        root_outputs = Path(__file__).resolve().parents[1] / "outputs"
+        if (root_outputs / "mnist_cnn.pt").exists() and (root_outputs / "mnist_cache.npz").exists():
+            sample = json.loads(self._get("/api/mnist/sample").decode("utf-8"))
+            self.assertEqual(len(sample["pixels"]), 784)
+            m_pred = self._post("/api/mnist/predict", {"pixels": sample["pixels"]})
+            self.assertIn(m_pred["pred"], range(10))
+            self.assertEqual(len(m_pred["feature_maps"]), 8)
+            ev = json.loads(self._get("/api/mnist/eval").decode("utf-8"))
+            self.assertEqual(ev["total_tested"], 10000)
+            self.assertEqual(len(ev["samples"]), 12)
+
+        for removed in ("/api/csv/train", "/api/cnn/inspect"):
+            with self.assertRaises(HTTPError) as ctx:
+                self._post(removed, {})
+            self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
 
         lstm = self._post("/api/lstm/generate", {"seed": [0, 2, 4, 7], "length": 8})
         self.assertEqual(len(lstm["notes"]), 12)
