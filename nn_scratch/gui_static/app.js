@@ -546,7 +546,8 @@ function stampOcrBrush(cx, cy) {
         if (ocrEraser) {
           grid[r * dim + c] = 0;
         } else {
-          const val = Math.max(0, 1.0 - (d / radius) * 0.72);
+          const core = radius * 0.45;
+          const val = d <= core ? 1.0 : Math.max(0, 1.0 - (d - core) / Math.max(1e-4, radius - core));
           grid[r * dim + c] = Math.min(1.0, Math.max(grid[r * dim + c], val));
         }
       }
@@ -621,8 +622,8 @@ document.getElementById("ocr-mode").addEventListener("change", (e) => {
 document.getElementById("ocr-train-mnist").addEventListener("click", (e) => {
   const st = document.getElementById("ocr-mnist-status");
   withBusy(e.currentTarget, "Training...", async () => {
-    st.textContent = "Training 28x28 CNN on 60,000 MNIST samples (3 epochs)...";
-    const res = await apiPost("/api/mnist/train", { epochs: 3 });
+    st.textContent = "Training 28x28 CNN on 60,000 MNIST samples (5 epochs)...";
+    const res = await apiPost("/api/mnist/train", { epochs: 5 });
     st.textContent = `Trained on ${res.device} in ${res.train_sec}s | test_acc ${(res.test_acc * 100).toFixed(2)}%`;
     await loadOcrSample();
   }, st);

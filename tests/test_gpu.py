@@ -49,6 +49,19 @@ class TestGpuPipeline(unittest.TestCase):
         self.assertGreater(max(img_out["pixels"]), 0.5)
         self.assertEqual(len(img_out["feature_maps"]), 8)
 
+        # Off-center faint stroke inside 28x28 should normalize to near center (13.5, 13.5)
+        import numpy as np
+
+        off = np.zeros((28, 28), dtype=np.float32)
+        off[2:14, 4] = 0.65
+        norm = np.asarray(mnist._normalize_digit_array(off), dtype=np.float32).reshape(28, 28)
+        gy, gx = np.mgrid[0:28, 0:28]
+        cx = float((gx * norm).sum() / norm.sum())
+        cy = float((gy * norm).sum() / norm.sum())
+        self.assertAlmostEqual(cx, 13.5, delta=1.5)
+        self.assertAlmostEqual(cy, 13.5, delta=1.5)
+        self.assertGreater(float(norm.max()), 0.9)
+
     def test_vggface2_when_available(self) -> None:
         try:
             import facenet_pytorch  # noqa: F401

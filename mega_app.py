@@ -97,7 +97,7 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                         return _json_response(state.ocr_predict(body["pixels"]))
                     if path == "/api/mnist/train":
                         return _json_response(
-                            state.mnist_train(int(body.get("epochs", 3)))
+                            state.mnist_train(int(body.get("epochs", 5)))
                         )
                     if path == "/api/mnist/predict":
                         return _json_response(state.mnist_predict(body["pixels"]))
