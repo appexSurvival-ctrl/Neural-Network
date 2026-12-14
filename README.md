@@ -9,7 +9,7 @@ From-scratch neural network engine in pure Python (`nn_scratch`), optional PyTor
 ├── app.py                     # Standard library ThreadingHTTPServer workbench launcher
 ├── mega_app.py                # Workbench served over the custom raw-socket HTTP/1.1 engine
 ├── http_engine/               # Raw-socket HTTP/1.1 server, selector/threadpool loops, WebSocket & TLS
-├── nn_scratch/                # Core scalar/tensor autograd, layers, optimizers, export, web server
+├── nn_scratch/                # Core scalar/tensor autograd, layers, optimizers, web server
 │   └── gui_static/            # Frontend assets (index.html, styles.css, app.js)
 ├── gpu_pipeline/              # PyTorch CUDA benchmarks, 28x28 MNIST CNN, and 160x160 VGGFace2 MTCNN
 ├── tensorflow_pipeline/       # TensorFlow 2 Siamese CNN + OpenCV Haar cascade helper
@@ -34,13 +34,12 @@ python mega_app.py --auth-token <token> --tls-cert cert.pem --tls-key key.pem
 
 ## Core Modules & Workbench
 
-Running `python mega_app.py` (or `python app.py`) serves six interactive modules backed by `nn_scratch`, `gpu_pipeline`, and `tensorflow_pipeline`:
+Running `python mega_app.py` (or `python app.py`) serves five interactive modules backed by `nn_scratch`, `gpu_pipeline`, and `tensorflow_pipeline`:
 
 - **Classifier (`nn_scratch.nn`, `nn_scratch.optim`)**: Interactive 2D Spirals/Moons/XOR training with selectable activations (GELU, ReLU, Tanh), AdamW or Nesterov SGD, LayerNorm, custom point placement, weight graphs, and per-layer gradient norm inspection.
 - **Digit Recognition (`gpu_pipeline.mnist_gpu` + `nn_scratch`)**: 28x28 CNN trained on the 60,000-sample MNIST dataset on CUDA/CPU (`98.93%` test accuracy in 3 epochs on RTX 5050), live `Conv2d` activation maps, photographed digit preprocessing, 10k test-split evaluation gallery, and 8x8 Python vs. browser JS parity mode.
 - **LSTM & Benchmarks (`nn_scratch.rnn`, `nn_scratch.accel`)**: Character/motif sequence generation synthesized with the browser Web Audio API, plus live latency measurements comparing Scalar `Value`, Tensor GEMM (`map(mul)` / NumPy / Rust FFI), and CUDA `1024x1024` FP32 matmul.
 - **MiniGPT (`nn_scratch.transformer`)**: Small causal self-attention Transformer (`Embedding`, `LayerNorm`, `GELU`, residual blocks) with autoregressive text completion and causal attention matrix inspection.
-- **Model Export (`nn_scratch.export`)**: Quantize trained MLPs to INT8 and export standalone inference snippets in Python, JavaScript, C#, or Rust.
 - **Face Recognition (`gpu_pipeline.facenet_vgg`, `nn_scratch.face`, `tensorflow_pipeline`)**: Live webcam capture and image-pair verification using 160x160 MTCNN face detection with 5-point landmarks and 512-D VGGFace2 embeddings saved to a local disk gallery, with fallback support for custom scratch, TensorFlow 2, and PyTorch CNNs.
 
 ## Setup & Tests

@@ -63,7 +63,7 @@ class TestWebGuiServer(unittest.TestCase):
         pt_res = self._post("/api/lab/point", {"x": 0.25, "y": -0.25, "label": 1})
         self.assertEqual(len(pt_res["points"]), before + 1)
 
-    def test_transformer_and_export_endpoints(self) -> None:
+    def test_transformer_endpoints(self) -> None:
         tr = self._post(
             "/api/transformer/train",
             {"text": "abcabcabcabc ", "steps": 45},
@@ -73,13 +73,6 @@ class TestWebGuiServer(unittest.TestCase):
 
         gen = self._post("/api/transformer/generate", {"prompt": "abc", "max_new": 8})
         self.assertGreaterEqual(len(gen["generated"]), 11)
-
-        ocr_exp = self._post("/api/export", {"source": "ocr", "lang": "javascript"})
-        self.assertGreater(ocr_exp["quantization"]["compression_ratio"], 2.0)
-        self.assertIn("function predict", ocr_exp["exported_code"])
-
-        exp_res = self._post("/api/export", {"source": "lab", "lang": "python"})
-        self.assertIn("def predict", exp_res["exported_code"])
 
     def test_face_verify_and_train_endpoints(self) -> None:
         same_res = self._post(
@@ -158,7 +151,7 @@ class TestWebGuiServer(unittest.TestCase):
             self.assertEqual(ev["total_tested"], 10000)
             self.assertEqual(len(ev["samples"]), 12)
 
-        for removed in ("/api/csv/train", "/api/cnn/inspect"):
+        for removed in ("/api/csv/train", "/api/cnn/inspect", "/api/export"):
             with self.assertRaises(HTTPError) as ctx:
                 self._post(removed, {})
             self.assertEqual(ctx.exception.code, 404)

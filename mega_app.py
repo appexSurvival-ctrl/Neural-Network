@@ -124,13 +124,6 @@ def make_mega_router(state: GuiState) -> Callable[[HttpRequest], Optional[HttpRe
                                 int(body.get("max_new", 24)),
                             )
                         )
-                    if path == "/api/export":
-                        return _json_response(
-                            state.export_active_model(
-                                str(body.get("source", "lab")),
-                                str(body.get("lang", "python")),
-                            )
-                        )
                     if path == "/api/benchmark":
                         return _json_response(state.run_benchmark())
                     if path == "/api/face/train":

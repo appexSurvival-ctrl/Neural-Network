@@ -858,34 +858,7 @@ document.getElementById("gpt-gen").addEventListener("click", (e) => {
   }, out);
 });
 
-// ================= TAB 5: MODEL EXPORT =================
-function renderQuantExport(data) {
-  const q = data.quantization;
-  document.getElementById("exp-ratio").textContent = `INT8 ${q.compression_ratio}x (${q.fp32_bytes}B -> ${q.int8_bytes}B)`;
-  document.getElementById("exp-summary").innerHTML =
-    `FP32 size: <strong>${q.fp32_bytes} B</strong> &middot; INT8 size: <strong>${q.int8_bytes} B</strong> &middot; ` +
-    `Compression: <strong>${q.compression_ratio}x</strong> &middot; Max quant error: <code>${q.max_weight_err}</code>`;
-  document.getElementById("exp-code").textContent = data.exported_code;
-}
-
-document.getElementById("exp-btn").addEventListener("click", (e) => {
-  const source = document.getElementById("exp-source").value;
-  const lang = document.getElementById("exp-lang").value;
-  const codeBox = document.getElementById("exp-code");
-  withBusy(e.currentTarget, "Exporting...", async () => {
-    const res = await apiPost("/api/export", { source, lang });
-    renderQuantExport(res);
-  }, codeBox);
-});
-
-document.getElementById("exp-copy").addEventListener("click", async () => {
-  const text = document.getElementById("exp-code").textContent;
-  await navigator.clipboard.writeText(text);
-  document.getElementById("exp-copy").textContent = "Copied";
-  setTimeout(() => { document.getElementById("exp-copy").textContent = "Copy code"; }, 1200);
-});
-
-// ================= TAB 6: FACE RECOGNITION =================
+// ================= TAB 5: FACE RECOGNITION =================
 let faceLoaded = false;
 let faceUploadA = null;
 let faceUploadB = null;

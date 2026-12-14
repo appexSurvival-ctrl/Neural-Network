@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+import math
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .data import DataLoader
 from .nn import Module
@@ -166,3 +167,31 @@ class Trainer:
         if restore_best and self.best_state is not None:
             self.model.load_state_dict(self.best_state)
         return history
+
+
+def analyze_gradient_health(model: Module) -> list[dict[str, Any]]:
+    """Inspect per-parameter gradient norms and flag vanishing/exploding layers."""
+    report: list[dict[str, Any]] = []
+    for name, p in model.named_parameters().items():
+        if p.grad is None:
+            norm = 0.0
+        else:
+            norm = math.sqrt(sum(g * g for g in p.grad))
+        if norm < 1e-5:
+            status = "vanishing"
+            advice = "Increase LR, switch ReLU->GELU/LeakyReLU, or enable LayerNorm"
+        elif norm > 10.0:
+            status = "exploding"
+            advice = "Lower LR or tighten max_grad_norm clipping"
+        else:
+            status = "healthy"
+            advice = "Gradients well-scaled"
+        report.append(
+            {
+                "name": name,
+                "norm": round(norm, 6),
+                "status": status,
+                "advice": advice,
+            }
+        )
+    return report

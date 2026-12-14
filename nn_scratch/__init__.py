@@ -11,13 +11,6 @@ from .data import (
     make_xor,
     train_val_split,
 )
-from .export import (
-    analyze_gradient_health,
-    dequantize_int8,
-    export_mlp_code,
-    quantize_int8,
-    quantize_mlp_report,
-)
 from .face import (
     FaceEncoderScratch,
     cosine_similarity,
@@ -52,7 +45,13 @@ from .optim import SGD, AdamW, CosineAnnealingLR, StepLR, clip_grad_norm_
 from .rnn import LSTM, LSTMCell
 from .scalar import Value
 from .tensor import Tensor, no_grad, stack_tensors
-from .trainer import TrainHistory, Trainer, accuracy_from_logits, sparkline
+from .trainer import (
+    TrainHistory,
+    Trainer,
+    accuracy_from_logits,
+    analyze_gradient_health,
+    sparkline,
+)
 from .transformer import CausalSelfAttention, Embedding, MiniGPT, TransformerBlock
 
 __all__ = [
@@ -83,11 +82,7 @@ __all__ = [
     "CausalSelfAttention",
     "TransformerBlock",
     "MiniGPT",
-    "quantize_int8",
-    "dequantize_int8",
-    "quantize_mlp_report",
     "analyze_gradient_health",
-    "export_mlp_code",
     "backend_status",
     "MSELoss",
     "BCEWithLogitsLoss",
