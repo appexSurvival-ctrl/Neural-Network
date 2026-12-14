@@ -26,7 +26,6 @@ from .data import (
     make_xor,
     train_val_split,
 )
-from .export import analyze_gradient_health, export_mlp_code, quantize_mlp_report
 from .face import (
     FaceEncoderScratch,
     cosine_similarity,
@@ -40,6 +39,7 @@ from .optim import SGD, AdamW, CosineAnnealingLR, clip_grad_norm_
 from .rnn import LSTM
 from .scalar import Value
 from .tensor import Tensor, no_grad
+from .trainer import analyze_gradient_health
 from .transformer import MiniGPT
 
 _STATIC_DIR = Path(__file__).resolve().parent / "gui_static"
@@ -494,27 +494,6 @@ class GuiState:
             "generated": out_text,
             "tokens": vis_tokens,
             "attn_maps": attn,
-        }
-
-    def export_active_model(self, source: str, lang: str) -> dict[str, Any]:
-        if source == "ocr":
-            model = self._ensure_ocr()
-            mean, std = None, None
-        else:
-            model = self.lab["model"]
-            scaler = self.lab["scaler"]
-            mean, std = scaler.mean, scaler.std
-
-        q_report = quantize_mlp_report(model)
-        code = export_mlp_code(model, lang, scaler_mean=mean, scaler_std=std)
-        return {
-            "quantization": {
-                "fp32_bytes": q_report["fp32_bytes"],
-                "int8_bytes": q_report["int8_bytes"],
-                "compression_ratio": q_report["compression_ratio"],
-                "max_weight_err": q_report["max_weight_err"],
-            },
-            "exported_code": code,
         }
 
     def run_benchmark(self) -> dict[str, Any]:
@@ -1033,13 +1012,6 @@ def make_handler(state: GuiState):
                             state.transformer_generate(
                                 str(body.get("prompt", "")),
                                 int(body.get("max_new", 24)),
-                            )
-                        )
-                    elif path == "/api/export":
-                        self._send_json(
-                            state.export_active_model(
-                                str(body.get("source", "lab")),
-                                str(body.get("lang", "python")),
                             )
                         )
                     elif path == "/api/benchmark":

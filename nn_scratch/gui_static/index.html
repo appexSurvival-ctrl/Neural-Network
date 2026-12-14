@@ -32,7 +32,6 @@
       <button type="button" class="tab" data-tab="ocr">Digit Recognition</button>
       <button type="button" class="tab" data-tab="lstm">LSTM &amp; Benchmarks</button>
       <button type="button" class="tab" data-tab="gpt">MiniGPT</button>
-      <button type="button" class="tab" data-tab="export">Model Export</button>
       <button type="button" class="tab" data-tab="face">Face Recognition</button>
     </nav>
   </header>
@@ -265,46 +264,7 @@
       </div>
     </section>
 
-    <!-- TAB 5: MODEL EXPORT -->
-    <section id="tab-export" class="panel-grid two-col">
-      <div class="card">
-        <div class="split-head">
-          <div>
-            <h2>Code Export &amp; INT8 Quantization</h2>
-            <p class="muted">Quantize trained neural network weights to signed INT8 (~3.9x smaller) and export standalone inference code.</p>
-          </div>
-          <div class="badge" id="exp-ratio">INT8: -</div>
-        </div>
-        <div class="controls-inline" style="margin-top:14px;">
-          <label>Source Model
-            <select id="exp-source">
-              <option value="lab">Classifier MLP (2D)</option>
-              <option value="ocr">Digit OCR MLP (8x8)</option>
-            </select>
-          </label>
-          <label>Target Language
-            <select id="exp-lang">
-              <option value="python">Python</option>
-              <option value="javascript">JavaScript</option>
-              <option value="csharp">C# Weights</option>
-              <option value="rust">Rust Constants</option>
-            </select>
-          </label>
-        </div>
-        <div class="btn-row">
-          <button type="button" id="exp-btn" class="primary">Export &amp; quantize</button>
-          <button type="button" id="exp-copy">Copy code</button>
-        </div>
-        <div id="exp-summary" class="bench-box">Click "Export &amp; quantize" to inspect FP32 vs. INT8 memory footprint and quantization error.</div>
-      </div>
-
-      <div class="card">
-        <h2>Generated Inference Code</h2>
-        <pre id="exp-code" class="code-box" style="max-height:420px;margin-top:0;">// Select a trained model and target language, then click Export &amp; quantize.</pre>
-      </div>
-    </section>
-
-    <!-- TAB 6: FACE RECOGNITION -->
+    <!-- TAB 5: FACE RECOGNITION -->
     <section id="tab-face" class="panel-grid two-col">
       <div class="card">
         <div class="split-head">
