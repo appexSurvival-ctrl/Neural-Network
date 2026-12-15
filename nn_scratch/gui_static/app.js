@@ -1,9 +1,9 @@
 "use strict";
 
 const PALETTE = [
-  [29, 78, 216],
-  [185, 28, 28],
-  [21, 128, 61],
+  [27, 107, 99],
+  [189, 93, 56],
+  [47, 75, 124],
 ];
 
 function cssVar(name, fallback) {
@@ -72,10 +72,10 @@ let lastFaceEmb = null;
 function applyTheme(theme) {
   if (theme === "dark") {
     document.documentElement.setAttribute("data-theme", "dark");
-    themeBtn.textContent = "Light theme";
+    themeBtn.textContent = "Light mode";
   } else {
     document.documentElement.removeAttribute("data-theme");
-    themeBtn.textContent = "Dark theme";
+    themeBtn.textContent = "Dark mode";
   }
   localStorage.setItem("nn_workbench_theme", theme);
   if (labState) renderLab(labState);
@@ -263,8 +263,8 @@ function drawLabChart() {
   const losses = labHistory.map((h) => h.train_loss);
   const accs = labHistory.map((h) => h.val_acc);
   const maxL = Math.max(1.0, ...losses);
-  const colLoss = cssVar("--accent", "#2563eb");
-  const colAcc = cssVar("--ok", "#15803d");
+  const colLoss = cssVar("--accent-2", "#bd5d38");
+  const colAcc = cssVar("--accent", "#1b6b63");
 
   const drawLine = (vals, minV, maxV, color) => {
     ctx.beginPath();
@@ -319,9 +319,9 @@ function drawWeightGraph(layers) {
         ctx.lineTo(nodePos[li + 1][k][0], nodePos[li + 1][k][1]);
         const alpha = 0.16 + 0.72 * mag;
         if (isDark) {
-          ctx.strokeStyle = w >= 0 ? `rgba(79,143,247,${alpha})` : `rgba(248,113,113,${alpha})`;
+          ctx.strokeStyle = w >= 0 ? `rgba(62,168,156,${alpha})` : `rgba(224,123,85,${alpha})`;
         } else {
-          ctx.strokeStyle = w >= 0 ? `rgba(29,78,216,${alpha})` : `rgba(185,28,28,${alpha})`;
+          ctx.strokeStyle = w >= 0 ? `rgba(27,107,99,${alpha})` : `rgba(189,93,56,${alpha})`;
         }
         ctx.lineWidth = 0.7 + 2.0 * mag;
         ctx.stroke();
@@ -347,7 +347,9 @@ function drawWeightGraph(layers) {
 
 async function resetLab() {
   labRunning = false;
-  document.getElementById("lab-toggle").textContent = "Run training";
+  const toggleBtn = document.getElementById("lab-toggle");
+  toggleBtn.textContent = "Run training";
+  toggleBtn.classList.remove("running");
   const snap = await apiPost("/api/lab/init", labConfig());
   labHistory = [snap];
   renderLab(snap);
@@ -366,9 +368,10 @@ async function labLoop() {
   if (labRunning) requestAnimationFrame(() => setTimeout(labLoop, 15));
 }
 
-document.getElementById("lab-toggle").addEventListener("click", () => {
+document.getElementById("lab-toggle").addEventListener("click", (e) => {
   labRunning = !labRunning;
-  document.getElementById("lab-toggle").textContent = labRunning ? "Pause" : "Run training";
+  e.currentTarget.textContent = labRunning ? "Pause" : "Run training";
+  e.currentTarget.classList.toggle("running", labRunning);
   if (labRunning) labLoop();
 });
 document.getElementById("lab-step").addEventListener("click", async () => {
@@ -468,7 +471,7 @@ function renderOcrGrid() {
   }
   if (dim === 28) {
     ocrCtx.save();
-    ocrCtx.strokeStyle = "rgba(79, 143, 247, 0.25)";
+    ocrCtx.strokeStyle = "rgba(62, 168, 156, 0.30)";
     ocrCtx.setLineDash([4, 4]);
     ocrCtx.strokeRect(4 * cell, 4 * cell, 20 * cell, 20 * cell);
     ocrCtx.restore();
@@ -511,6 +514,7 @@ function renderMnistFeatureMaps(fmaps, filterIndices) {
   fmaps.forEach((fm, idx) => {
     const card = document.createElement("div");
     card.className = "fmap-card";
+    card.style.setProperty("--d", `${idx * 24}ms`);
     const fc = document.createElement("canvas");
     fc.width = 56;
     fc.height = 56;
@@ -522,9 +526,9 @@ function renderMnistFeatureMaps(fmaps, filterIndices) {
     const mImg = moctx.createImageData(28, 28);
     for (let i = 0; i < 784; i++) {
       const v = fm[i];
-      mImg.data[i * 4] = Math.round(14 + 241 * Math.pow(v, 1.35));
-      mImg.data[i * 4 + 1] = Math.round(23 + 195 * Math.pow(v, 0.85));
-      mImg.data[i * 4 + 2] = Math.round(42 + 170 * v * (1 - 0.55 * v));
+      mImg.data[i * 4] = Math.round(16 + 216 * Math.pow(v, 1.35));
+      mImg.data[i * 4 + 1] = Math.round(24 + 190 * Math.pow(v, 0.8));
+      mImg.data[i * 4 + 2] = Math.round(24 + 148 * v * (1 - 0.35 * v));
       mImg.data[i * 4 + 3] = 255;
     }
     moctx.putImageData(mImg, 0, 0);
@@ -756,6 +760,7 @@ document.getElementById("ocr-clear").addEventListener("click", () => {
 
 function handleOcrImageFile(file) {
   if (!file) return;
+  document.getElementById("ocr-file-name").textContent = file.name || "Uploaded image";
   const st = document.getElementById("ocr-mnist-status");
   const reader = new FileReader();
   reader.onload = async () => {
@@ -802,9 +807,10 @@ document.getElementById("ocr-eval-btn").addEventListener("click", (e) => {
       `Tested <strong>${res.total_tested.toLocaleString()}</strong> real digits on <code>${escapeHtml(res.device)}</code> in <strong>${res.eval_ms} ms</strong> &middot; ` +
       `Test Accuracy: <strong>${(res.test_acc * 100).toFixed(2)}%</strong>`;
     grid.innerHTML = "";
-    (res.samples || []).forEach((s) => {
+    (res.samples || []).forEach((s, idx) => {
       const card = document.createElement("div");
       card.className = s.correct ? "eval-card" : "eval-card miss";
+      card.style.setProperty("--d", `${idx * 18}ms`);
       const cv = document.createElement("canvas");
       cv.width = 28;
       cv.height = 28;
@@ -884,9 +890,10 @@ function playGeneratedSequence(data) {
   const roll = document.getElementById("lstm-roll");
   roll.classList.remove("empty");
   roll.innerHTML = "";
-  const pills = data.notes.map((n) => {
+  const pills = data.notes.map((n, idx) => {
     const el = document.createElement("span");
     el.className = "note-pill";
+    el.style.setProperty("--d", `${idx * 22}ms`);
     el.textContent = n;
     roll.appendChild(el);
     return el;
@@ -975,7 +982,7 @@ function drawAttentionHeatmap(canvasId, mat, tokens) {
         ctx.fillStyle = maskedCol;
       } else {
         const a = Math.min(1, 0.08 + v * 0.92);
-        ctx.fillStyle = isDark ? `rgba(79, 143, 247, ${a})` : `rgba(37, 99, 235, ${a})`;
+        ctx.fillStyle = isDark ? `rgba(62, 168, 156, ${a})` : `rgba(27, 107, 99, ${a})`;
       }
       ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
     }
@@ -1043,8 +1050,8 @@ function drawEmbComparison(ea, eb) {
     return;
   }
 
-  const colA = cssVar("--accent", "#2563eb");
-  const colB = cssVar("--danger", "#dc2626");
+  const colA = cssVar("--accent", "#1b6b63");
+  const colB = cssVar("--accent-2", "#bd5d38");
   const bw = c.width / ea.length;
   for (let i = 0; i < ea.length; i++) {
     const x = i * bw + 2;
@@ -1152,11 +1159,12 @@ async function verifyFaces() {
   }
 }
 
-function wireFaceUpload(inputId, imgId, setter) {
+function wireFaceUpload(inputId, imgId, nameId, setter) {
   const input = document.getElementById(inputId);
   const slot = input.closest(".face-slot");
   const loadFaceFile = (file) => {
     if (!file) return;
+    document.getElementById(nameId).textContent = file.name || "Uploaded photo";
     const reader = new FileReader();
     reader.onload = () => {
       setter(reader.result);
@@ -1177,8 +1185,8 @@ function wireFaceUpload(inputId, imgId, setter) {
   }
 }
 
-wireFaceUpload("face-upload-a", "face-img-a", (v) => { faceUploadA = v; });
-wireFaceUpload("face-upload-b", "face-img-b", (v) => { faceUploadB = v; });
+wireFaceUpload("face-upload-a", "face-img-a", "face-file-name-a", (v) => { faceUploadA = v; });
+wireFaceUpload("face-upload-b", "face-img-b", "face-file-name-b", (v) => { faceUploadB = v; });
 
 // --- Live Browser Camera ---
 let camStream = null;
@@ -1327,6 +1335,8 @@ document.getElementById("face-clear-uploads").addEventListener("click", () => {
   lastFaceEmb = null;
   document.getElementById("face-upload-a").value = "";
   document.getElementById("face-upload-b").value = "";
+  document.getElementById("face-file-name-a").textContent = "No file selected";
+  document.getElementById("face-file-name-b").textContent = "No file selected";
   document.getElementById("face-img-a").removeAttribute("src");
   document.getElementById("face-img-b").removeAttribute("src");
   document.getElementById("face-sim").textContent = "-";
