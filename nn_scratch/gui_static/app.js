@@ -66,6 +66,9 @@ async function withBusy(btn, busyText, fn, statusEl) {
 
 // --- Theme Switcher ---
 const themeBtn = document.getElementById("theme-toggle");
+let lastGptAttn = null;
+let lastFaceEmb = null;
+
 function applyTheme(theme) {
   if (theme === "dark") {
     document.documentElement.setAttribute("data-theme", "dark");
@@ -77,6 +80,15 @@ function applyTheme(theme) {
   localStorage.setItem("nn_workbench_theme", theme);
   if (labState) renderLab(labState);
   if (ocrInitialized) renderOcrGrid();
+  if (lastGptAttn) {
+    drawAttentionHeatmap("gpt-attn-0", lastGptAttn.maps[0], lastGptAttn.tokens);
+    drawAttentionHeatmap("gpt-attn-1", lastGptAttn.maps[1], lastGptAttn.tokens);
+  } else {
+    drawAttentionHeatmap("gpt-attn-0", null, []);
+    drawAttentionHeatmap("gpt-attn-1", null, []);
+  }
+  if (lastFaceEmb) drawEmbComparison(lastFaceEmb.ea, lastFaceEmb.eb);
+  else drawEmbComparison([], []);
 }
 
 themeBtn.addEventListener("click", () => {
@@ -85,14 +97,34 @@ themeBtn.addEventListener("click", () => {
 });
 
 // --- Navigation Tabs ---
-document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".panel-grid").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-    if (btn.dataset.tab === "ocr" && !ocrInitialized) initOcr();
-    if (btn.dataset.tab === "face" && !faceLoaded) initFaceTab();
+const tabButtons = Array.from(document.querySelectorAll(".tab"));
+function activateTab(tabName) {
+  const targetBtn = tabButtons.find((b) => b.dataset.tab === tabName);
+  if (!targetBtn) return;
+  tabButtons.forEach((b) => {
+    const active = b === targetBtn;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".panel-grid").forEach((p) => p.classList.remove("active"));
+  document.getElementById(`tab-${tabName}`).classList.add("active");
+  if (tabName === "ocr" && !ocrInitialized) initOcr();
+  if (tabName === "face" && !faceLoaded) initFaceTab();
+}
+
+tabButtons.forEach((btn, idx) => {
+  btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+  btn.addEventListener("keydown", (e) => {
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabButtons.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabButtons.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      tabButtons[nextIdx].focus();
+      activateTab(tabButtons[nextIdx].dataset.tab);
+    }
   });
 });
 
@@ -206,17 +238,38 @@ function drawLabChart() {
   const c = document.getElementById("lab-chart");
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
-  if (labHistory.length < 2) return;
+  const gridCol = cssVar("--border", "#dfe4ec");
+  const mutedCol = cssVar("--muted", "#5b6576");
+  ctx.strokeStyle = gridCol;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  [0.2, 0.5, 0.8].forEach((f) => {
+    const gy = 14 + f * (c.height - 28);
+    ctx.beginPath();
+    ctx.moveTo(10, gy);
+    ctx.lineTo(c.width - 10, gy);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  if (labHistory.length < 2) {
+    ctx.fillStyle = mutedCol;
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Click 'Step +3' or 'Run training' to plot curves", c.width / 2, c.height / 2 + 4);
+    ctx.textAlign = "left";
+    return;
+  }
   const losses = labHistory.map((h) => h.train_loss);
   const accs = labHistory.map((h) => h.val_acc);
   const maxL = Math.max(1.0, ...losses);
-  const colLoss = cssVar("--accent", "#1d4ed8");
+  const colLoss = cssVar("--accent", "#2563eb");
   const colAcc = cssVar("--ok", "#15803d");
 
   const drawLine = (vals, minV, maxV, color) => {
     ctx.beginPath();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     vals.forEach((v, i) => {
       const x = 12 + (i / (vals.length - 1)) * (c.width - 24);
       const y = c.height - 14 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (c.height - 32);
@@ -227,11 +280,11 @@ function drawLabChart() {
   };
   drawLine(losses, 0, maxL, colLoss);
   drawLine(accs, 0, 1.05, colAcc);
-  ctx.font = "11px ui-monospace, monospace";
+  ctx.font = "600 11px ui-monospace, monospace";
   ctx.fillStyle = colLoss;
-  ctx.fillText("Loss", 14, 15);
+  ctx.fillText(`Loss ${losses[losses.length - 1].toFixed(2)}`, 14, 15);
   ctx.fillStyle = colAcc;
-  ctx.fillText("Val Acc", 60, 15);
+  ctx.fillText(`Acc ${(accs[accs.length - 1] * 100).toFixed(0)}%`, 105, 15);
 }
 
 function drawWeightGraph(layers) {
@@ -276,14 +329,20 @@ function drawWeightGraph(layers) {
     }
   });
 
-  nodePos.forEach((col) => {
+  nodePos.forEach((col, li) => {
     col.forEach(([nx, ny]) => {
       ctx.beginPath();
       ctx.arc(nx, ny, 4, 0, Math.PI * 2);
       ctx.fillStyle = nodeColor;
       ctx.fill();
     });
+    const label = li === 0 ? "In" : li === nodePos.length - 1 ? "Out" : `H${li}`;
+    ctx.fillStyle = cssVar("--muted", "#5b6576");
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(label, col[0][0], c.height - 4);
   });
+  ctx.textAlign = "left";
 }
 
 async function resetLab() {
@@ -401,15 +460,26 @@ function renderOcrGrid() {
       if (dim === 8) {
         ocrCtx.strokeStyle = gridStroke;
         ocrCtx.strokeRect(c * cell, r * cell, cell, cell);
+      } else {
+        ocrCtx.strokeStyle = "rgba(255,255,255,0.045)";
+        ocrCtx.strokeRect(c * cell, r * cell, cell, cell);
       }
     }
   }
+  if (dim === 28) {
+    ocrCtx.save();
+    ocrCtx.strokeStyle = "rgba(79, 143, 247, 0.25)";
+    ocrCtx.setLineDash([4, 4]);
+    ocrCtx.strokeRect(4 * cell, 4 * cell, 20 * cell, 20 * cell);
+    ocrCtx.restore();
+  }
 }
 
-function renderOcrBars(probs) {
+function renderOcrBars(probs, activePred = null) {
+  const topVal = probs.length ? Math.max(...probs) : 0;
   document.getElementById("ocr-bars").innerHTML = probs
     .map(
-      (p, d) => `<div class="bar-row">
+      (p, d) => `<div class="bar-row${activePred === d && topVal > 0 ? " winner" : ""}">
         <span>Digit ${d}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
         <span>${(p * 100).toFixed(1)}%</span>
@@ -452,9 +522,9 @@ function renderMnistFeatureMaps(fmaps, filterIndices) {
     const mImg = moctx.createImageData(28, 28);
     for (let i = 0; i < 784; i++) {
       const v = fm[i];
-      mImg.data[i * 4] = Math.round(20 + 220 * v);
-      mImg.data[i * 4 + 1] = Math.round(35 + 185 * Math.sqrt(v));
-      mImg.data[i * 4 + 2] = Math.round(70 + 180 * (1 - 0.35 * v));
+      mImg.data[i * 4] = Math.round(14 + 241 * Math.pow(v, 1.35));
+      mImg.data[i * 4 + 1] = Math.round(23 + 195 * Math.pow(v, 0.85));
+      mImg.data[i * 4 + 2] = Math.round(42 + 170 * v * (1 - 0.55 * v));
       mImg.data[i * 4 + 3] = 255;
     }
     moctx.putImageData(mImg, 0, 0);
@@ -471,12 +541,13 @@ function renderMnistFeatureMaps(fmaps, filterIndices) {
 
 function applyMnistResponse(res) {
   document.getElementById("ocr-py-pred").textContent = res.pred;
+  document.getElementById("ocr-hero-pred").classList.add("is-active");
   document.getElementById("ocr-right-label").textContent = "Compute Device";
   document.getElementById("ocr-js-pred").textContent = String(res.device || "cpu").toUpperCase();
   const lat = res.latency_ms !== undefined ? ` · ${res.latency_ms} ms` : "";
   document.getElementById("ocr-delta").textContent = `Conf ${(Math.max(...res.probs) * 100).toFixed(1)}%${lat}`;
   renderOcrTop3(res.top3 || []);
-  renderOcrBars(res.probs);
+  renderOcrBars(res.probs, res.pred);
   renderMnistFeatureMaps(res.feature_maps || [], res.filter_indices || []);
 }
 
@@ -485,6 +556,7 @@ async function runOcrPredict() {
   const activeGrid = ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8;
   if (!activeGrid.some((v) => v > 0.02)) {
     document.getElementById("ocr-py-pred").textContent = "-";
+    document.getElementById("ocr-hero-pred").classList.remove("is-active");
     document.getElementById("ocr-right-label").textContent =
       ocrMode === "mnist28" ? "Compute Device" : "Browser JS";
     document.getElementById("ocr-js-pred").textContent = "-";
@@ -512,11 +584,12 @@ async function runOcrPredict() {
   const jsPred = jsProbs.indexOf(Math.max(...jsProbs));
   const maxDiff = Math.max(...pyRes.probs.map((p, i) => Math.abs(p - jsProbs[i])));
   document.getElementById("ocr-py-pred").textContent = pyRes.pred;
+  document.getElementById("ocr-hero-pred").classList.add("is-active");
   document.getElementById("ocr-right-label").textContent = "Browser JS";
   document.getElementById("ocr-js-pred").textContent = jsPred;
   document.getElementById("ocr-delta").textContent = `max delta ${maxDiff.toExponential(2)}`;
   renderOcrTop3([]);
-  renderOcrBars(pyRes.probs);
+  renderOcrBars(pyRes.probs, pyRes.pred);
   document.getElementById("ocr-conv-section").style.display = "none";
 }
 
@@ -606,6 +679,9 @@ ocrCanvas.addEventListener("pointerdown", (e) => {
   if (ocrCanvas.setPointerCapture) {
     try { ocrCanvas.setPointerCapture(e.pointerId); } catch (_) {}
   }
+  if (ocrMode === "mnist28") {
+    document.getElementById("ocr-mnist-status").textContent = "Drawing on 28x28 canvas (auto-centered for inference).";
+  }
   ocrUndoStack.push((ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8).slice());
   if (ocrUndoStack.length > 20) ocrUndoStack.shift();
   const pt = getOcrGridPos(e.clientX, e.clientY);
@@ -670,12 +746,15 @@ document.getElementById("ocr-clear").addEventListener("click", () => {
   ocrUndoStack.push((ocrMode === "mnist28" ? ocrGrid28 : ocrGrid8).slice());
   if (ocrMode === "mnist28") ocrGrid28.fill(0);
   else ocrGrid8.fill(0);
+  document.getElementById("ocr-mnist-status").textContent =
+    ocrMode === "mnist28"
+      ? "Canvas cleared. Draw a digit, upload a photo, or load a sample from MNIST."
+      : "Canvas cleared. Draw an 8x8 digit to compare Python vs. Browser JS.";
   renderOcrGrid();
   runOcrPredict();
 });
 
-document.getElementById("ocr-upload").addEventListener("change", (e) => {
-  const file = e.target.files[0];
+function handleOcrImageFile(file) {
   if (!file) return;
   const st = document.getElementById("ocr-mnist-status");
   const reader = new FileReader();
@@ -699,6 +778,18 @@ document.getElementById("ocr-upload").addEventListener("change", (e) => {
     }
   };
   reader.readAsDataURL(file);
+}
+
+document.getElementById("ocr-upload").addEventListener("change", (e) => {
+  handleOcrImageFile(e.target.files[0]);
+});
+const ocrDropZone = document.getElementById("ocr-upload-zone");
+ocrDropZone.addEventListener("dragover", (e) => { e.preventDefault(); ocrDropZone.classList.add("dragover"); });
+ocrDropZone.addEventListener("dragleave", () => ocrDropZone.classList.remove("dragover"));
+ocrDropZone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  ocrDropZone.classList.remove("dragover");
+  if (e.dataTransfer && e.dataTransfer.files[0]) handleOcrImageFile(e.dataTransfer.files[0]);
 });
 
 document.getElementById("ocr-eval-btn").addEventListener("click", (e) => {
@@ -791,6 +882,7 @@ document.getElementById("lstm-reset-seed").addEventListener("click", () => {
 
 function playGeneratedSequence(data) {
   const roll = document.getElementById("lstm-roll");
+  roll.classList.remove("empty");
   roll.innerHTML = "";
   const pills = data.notes.map((n) => {
     const el = document.createElement("span");
@@ -828,11 +920,18 @@ document.getElementById("bench-run").addEventListener("click", (e) => {
     const gpuLine = gb && gb.cuda_available
       ? `<div><strong>${escapeHtml(gb.gpu_name)} CUDA</strong> (1024x1024 FP32): ${gb.gpu_sec}s (<strong>${gb.gpu_gflops} GFLOP/s</strong>, ${gb.gpu_speedup}x vs CPU)</div>`
       : `<div><strong>PyTorch CPU</strong> (1024x1024 FP32): ${gb ? gb.cpu_sec : "-"}s (${gb ? gb.cpu_gflops : "-"} GFLOP/s)</div>`;
+    const maxSps = Math.max(b.scalar_sps || 1, b.tensor_sps || 1);
+    const scalarPct = Math.max(2, Math.round(((b.scalar_sps || 0) / maxSps) * 100));
+    const tensorPct = Math.max(2, Math.round(((b.tensor_sps || 0) / maxSps) * 100));
     box.innerHTML = `
       <div><strong>Active pure-Python backend:</strong> <code>${escapeHtml(b.backend.backend)}</code></div>
       <div><strong>ScalarMLP</strong>: ${b.scalar_sec}s (${b.scalar_sps} steps/s)</div>
       <div><strong>Tensor MLP</strong>: ${b.tensor_sec}s (${b.tensor_sps} steps/s) — <strong>${b.speedup}x vs Scalar</strong></div>
       ${gpuLine}
+      <div class="bench-bars">
+        <div class="bench-bar-row"><span>ScalarMLP</span><div class="bench-bar-track"><div class="bench-bar-fill" style="width:${scalarPct}%"></div></div><span>${b.scalar_sps}/s</span></div>
+        <div class="bench-bar-row"><span>Tensor MLP</span><div class="bench-bar-track"><div class="bench-bar-fill fast" style="width:${tensorPct}%"></div></div><span>${b.tensor_sps}/s</span></div>
+      </div>
     `;
   }, box);
 });
@@ -842,11 +941,22 @@ function drawAttentionHeatmap(canvasId, mat, tokens) {
   const c = document.getElementById(canvasId);
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
-  if (!mat || !mat.length) return;
+  if (!mat || !mat.length) {
+    ctx.strokeStyle = cssVar("--border", "#dfe4ec");
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(18, 18, c.width - 36, c.height - 36);
+    ctx.setLineDash([]);
+    ctx.fillStyle = cssVar("--muted", "#5b6576");
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Train or generate to inspect weights", c.width / 2, c.height / 2 + 4);
+    ctx.textAlign = "left";
+    return;
+  }
 
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  const labelCol = cssVar("--muted", "#5a6473");
-  const maskedCol = cssVar("--surface-sub", "#f1f3f6");
+  const labelCol = cssVar("--muted", "#5b6576");
+  const maskedCol = cssVar("--surface-sub", "#f6f8fb");
   const n = Math.min(mat.length, 14);
   const pad = 24;
   const size = c.width - pad - 8;
@@ -865,12 +975,19 @@ function drawAttentionHeatmap(canvasId, mat, tokens) {
         ctx.fillStyle = maskedCol;
       } else {
         const a = Math.min(1, 0.08 + v * 0.92);
-        ctx.fillStyle = isDark ? `rgba(79, 143, 247, ${a})` : `rgba(29, 78, 216, ${a})`;
+        ctx.fillStyle = isDark ? `rgba(79, 143, 247, ${a})` : `rgba(37, 99, 235, ${a})`;
       }
       ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
     }
   }
 }
+
+document.querySelectorAll(".preset-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.getElementById("gpt-corpus").value = chip.dataset.corpus || "";
+    document.getElementById("gpt-prompt").value = chip.dataset.prompt || "";
+  });
+});
 
 document.getElementById("gpt-train").addEventListener("click", (e) => {
   const text = document.getElementById("gpt-corpus").value;
@@ -880,6 +997,7 @@ document.getElementById("gpt-train").addEventListener("click", (e) => {
     const res = await apiPost("/api/transformer/train", { text, steps: 45 });
     stats.innerHTML = `Vocab: <strong>${res.vocab_size}</strong> &middot; Params: <strong>${res.params}</strong> &middot; Loss: <strong>${res.final_loss}</strong> &middot; Next-token acc: <strong>${(res.acc * 100).toFixed(1)}%</strong>`;
     if (res.attn_maps.length >= 2) {
+      lastGptAttn = { maps: res.attn_maps, tokens: res.tokens };
       drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
       drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
     }
@@ -893,6 +1011,7 @@ document.getElementById("gpt-gen").addEventListener("click", (e) => {
     const res = await apiPost("/api/transformer/generate", { prompt, max_new: 24 });
     out.textContent = res.generated;
     if (res.attn_maps.length >= 2) {
+      lastGptAttn = { maps: res.attn_maps, tokens: res.tokens };
       drawAttentionHeatmap("gpt-attn-0", res.attn_maps[0], res.tokens);
       drawAttentionHeatmap("gpt-attn-1", res.attn_maps[1], res.tokens);
     }
@@ -909,14 +1028,23 @@ function drawEmbComparison(ea, eb) {
   const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
   const mid = c.height / 2;
-  ctx.strokeStyle = cssVar("--border", "#dce1e8");
+  ctx.strokeStyle = cssVar("--border", "#dfe4ec");
   ctx.beginPath();
   ctx.moveTo(0, mid);
   ctx.lineTo(c.width, mid);
   ctx.stroke();
 
-  const colA = cssVar("--accent", "#1d4ed8");
-  const colB = cssVar("--danger", "#b91c1c");
+  if (!ea || !ea.length || !eb || !eb.length) {
+    ctx.fillStyle = cssVar("--muted", "#5b6576");
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Verify a face pair to compare embeddings", c.width / 2, mid - 8);
+    ctx.textAlign = "left";
+    return;
+  }
+
+  const colA = cssVar("--accent", "#2563eb");
+  const colB = cssVar("--danger", "#dc2626");
   const bw = c.width / ea.length;
   for (let i = 0; i < ea.length; i++) {
     const x = i * bw + 2;
@@ -1008,11 +1136,16 @@ async function verifyFaces() {
 
     const verdict = document.getElementById("face-verdict");
     verdict.textContent = res.same_person ? "MATCH" : "NO MATCH";
-    verdict.style.borderColor = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#b91c1c");
-    verdict.style.color = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#b91c1c");
+    verdict.style.borderColor = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#dc2626");
+    verdict.style.color = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#dc2626");
+    const simFill = document.getElementById("face-sim-fill");
+    const pct = Math.max(0, Math.min(100, res.similarity * 100));
+    simFill.style.width = `${pct.toFixed(1)}%`;
+    simFill.style.background = res.same_person ? cssVar("--ok", "#15803d") : cssVar("--danger", "#dc2626");
     matchesEl.innerHTML =
       `Nearest A: <strong>${escapeHtml(res.match_a.name)}</strong> (${res.match_a.sim}) &middot; ` +
       `Nearest B: <strong>${escapeHtml(res.match_b.name)}</strong> (${res.match_b.sim})`;
+    lastFaceEmb = { ea: res.emb_a, eb: res.emb_b };
     drawEmbComparison(res.emb_a, res.emb_b);
   } catch (err) {
     matchesEl.textContent = err.message;
@@ -1020,8 +1153,9 @@ async function verifyFaces() {
 }
 
 function wireFaceUpload(inputId, imgId, setter) {
-  document.getElementById(inputId).addEventListener("change", (e) => {
-    const file = e.target.files[0];
+  const input = document.getElementById(inputId);
+  const slot = input.closest(".face-slot");
+  const loadFaceFile = (file) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -1030,7 +1164,17 @@ function wireFaceUpload(inputId, imgId, setter) {
       if (faceUploadA && faceUploadB) verifyFaces();
     };
     reader.readAsDataURL(file);
-  });
+  };
+  input.addEventListener("change", (e) => loadFaceFile(e.target.files[0]));
+  if (slot) {
+    slot.addEventListener("dragover", (e) => { e.preventDefault(); slot.classList.add("dragover"); });
+    slot.addEventListener("dragleave", () => slot.classList.remove("dragover"));
+    slot.addEventListener("drop", (e) => {
+      e.preventDefault();
+      slot.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files[0]) loadFaceFile(e.dataTransfer.files[0]);
+    });
+  }
 }
 
 wireFaceUpload("face-upload-a", "face-img-a", (v) => { faceUploadA = v; });
@@ -1056,12 +1200,16 @@ function grabCameraDataUrl() {
 
 document.getElementById("cam-enable").addEventListener("click", async () => {
   const st = document.getElementById("cam-status");
+  const camWrap = document.getElementById("cam-wrap");
   if (camStream) {
     camStream.getTracks().forEach((t) => t.stop());
     camStream = null;
     camLiveDetect = false;
+    camWrap.classList.remove("streaming");
     document.getElementById("cam-enable").textContent = "Enable camera";
-    document.getElementById("cam-live").textContent = "Live detect: OFF";
+    const liveBtn = document.getElementById("cam-live");
+    liveBtn.textContent = "Live detect: OFF";
+    liveBtn.classList.remove("live");
     camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
     st.textContent = "Camera stopped.";
     return;
@@ -1076,6 +1224,7 @@ document.getElementById("cam-enable").addEventListener("click", async () => {
       audio: false,
     });
     camVideo.srcObject = camStream;
+    camWrap.classList.add("streaming");
     document.getElementById("cam-enable").textContent = "Stop camera";
     st.textContent = "Camera active. Enroll an identity or start live detection.";
   } catch (err) {
@@ -1131,13 +1280,14 @@ async function camDetectLoop() {
   if (camLiveDetect) setTimeout(camDetectLoop, 55);
 }
 
-document.getElementById("cam-live").addEventListener("click", () => {
+document.getElementById("cam-live").addEventListener("click", (e) => {
   if (!camStream) {
     document.getElementById("cam-status").textContent = "Enable camera first.";
     return;
   }
   camLiveDetect = !camLiveDetect;
-  document.getElementById("cam-live").textContent = camLiveDetect ? "Live detect: ON" : "Live detect: OFF";
+  e.currentTarget.textContent = camLiveDetect ? "Live detect: ON" : "Live detect: OFF";
+  e.currentTarget.classList.toggle("live", camLiveDetect);
   if (!camLiveDetect) camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
   else camDetectLoop();
 });
@@ -1174,10 +1324,19 @@ document.getElementById("face-engine").addEventListener("change", () => { toggle
 document.getElementById("face-clear-uploads").addEventListener("click", () => {
   faceUploadA = null;
   faceUploadB = null;
+  lastFaceEmb = null;
   document.getElementById("face-upload-a").value = "";
   document.getElementById("face-upload-b").value = "";
   document.getElementById("face-img-a").removeAttribute("src");
   document.getElementById("face-img-b").removeAttribute("src");
+  document.getElementById("face-sim").textContent = "-";
+  document.getElementById("face-dist").textContent = "-";
+  document.getElementById("face-sim-fill").style.width = "0%";
+  const verdict = document.getElementById("face-verdict");
+  verdict.textContent = "READY";
+  verdict.style.borderColor = "";
+  verdict.style.color = "";
+  drawEmbComparison([], []);
   verifyFaces();
 });
 

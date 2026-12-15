@@ -27,18 +27,18 @@
         <button type="button" id="theme-toggle" class="btn-subtle" aria-label="Toggle color theme">Dark theme</button>
       </div>
     </div>
-    <nav class="tabs" role="tablist">
-      <button type="button" class="tab active" data-tab="lab">Classifier</button>
-      <button type="button" class="tab" data-tab="ocr">Digit Recognition</button>
-      <button type="button" class="tab" data-tab="lstm">LSTM &amp; Benchmarks</button>
-      <button type="button" class="tab" data-tab="gpt">MiniGPT</button>
-      <button type="button" class="tab" data-tab="face">Face Recognition</button>
+    <nav class="tabs" role="tablist" aria-label="Workbench modules">
+      <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-lab" data-tab="lab">Classifier</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-ocr" data-tab="ocr">Digit Recognition</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-lstm" data-tab="lstm">LSTM &amp; Benchmarks</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-gpt" data-tab="gpt">MiniGPT</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-face" data-tab="face">Face Recognition</button>
     </nav>
   </header>
 
   <main class="container">
     <!-- TAB 1: CLASSIFIER -->
-    <section id="tab-lab" class="panel-grid active">
+    <section id="tab-lab" class="panel-grid active" role="tabpanel">
       <aside class="card controls">
         <h2>Hyperparameters</h2>
         <label>Dataset
@@ -71,7 +71,7 @@
           <input id="lab-ln" type="checkbox" checked />
           Use LayerNorm
         </label>
-        <div class="btn-row">
+        <div class="btn-row btn-row-lab">
           <button type="button" id="lab-toggle" class="primary">Run training</button>
           <button type="button" id="lab-step">Step +3</button>
           <button type="button" id="lab-reset">Reset</button>
@@ -95,6 +95,12 @@
           <div><span>Parameters</span><strong id="m-params">-</strong></div>
         </div>
         <canvas id="lab-canvas" width="460" height="460"></canvas>
+        <div class="plot-legend" aria-label="Class legend">
+          <span><i class="swatch s0"></i> Class 0</span>
+          <span><i class="swatch s1"></i> Class 1</span>
+          <span><i class="swatch s2"></i> Class 2</span>
+          <span class="legend-tip">Click boundary plot to add points</span>
+        </div>
       </div>
 
       <aside class="card side-charts">
@@ -108,7 +114,7 @@
     </section>
 
     <!-- TAB 2: DIGIT RECOGNITION -->
-    <section id="tab-ocr" class="panel-grid two-col">
+    <section id="tab-ocr" class="panel-grid two-col" role="tabpanel">
       <div class="card">
         <div class="split-head">
           <div>
@@ -147,7 +153,8 @@
         </div>
 
         <div class="ocr-upload-row">
-          <label class="stack-label" style="margin:0;">Upload handwritten digit photo (auto-inverts &amp; centers to 28x28)
+          <label id="ocr-upload-zone" class="upload-zone">
+            <span class="upload-zone-title">Upload or drop handwritten digit photo (auto-inverts &amp; centers to 28x28)</span>
             <input id="ocr-upload" type="file" accept="image/*" />
           </label>
         </div>
@@ -164,7 +171,7 @@
         </div>
 
         <div class="pred-hero">
-          <div>
+          <div id="ocr-hero-pred">
             <span class="muted">Predicted Digit</span>
             <strong id="ocr-py-pred">-</strong>
           </div>
@@ -191,7 +198,7 @@
     </section>
 
     <!-- TAB 3: LSTM & BENCHMARKS -->
-    <section id="tab-lstm" class="panel-grid two-col">
+    <section id="tab-lstm" class="panel-grid two-col" role="tabpanel">
       <div class="card">
         <h2>Sequence Generation (LSTM)</h2>
         <p class="muted">Select 4 seed notes to prompt <code>nn_scratch.rnn.LSTM</code> and synthesize audio output.</p>
@@ -205,7 +212,7 @@
           <button type="button" id="lstm-gen" class="primary">Generate sequence</button>
           <button type="button" id="lstm-replay">Replay</button>
         </div>
-        <div id="lstm-roll" class="note-roll"></div>
+        <div id="lstm-roll" class="note-roll empty">Click "Generate sequence" to synthesize a 16-note melody.</div>
       </div>
 
       <div class="card">
@@ -228,10 +235,16 @@
     </section>
 
     <!-- TAB 4: MINIGPT -->
-    <section id="tab-gpt" class="panel-grid two-col">
+    <section id="tab-gpt" class="panel-grid two-col" role="tabpanel">
       <div class="card">
         <h2>MiniGPT Autoregressive Transformer</h2>
         <p class="muted">Character-level causal self-attention Transformer (<code>Embedding</code>, <code>LayerNorm</code>, <code>GELU</code>).</p>
+        <div class="preset-strip" aria-label="Sample text presets">
+          <span class="muted">Presets:</span>
+          <button type="button" class="preset-chip" data-corpus="neural networks learn patterns and attention! " data-prompt="neural">Neural patterns</button>
+          <button type="button" class="preset-chip" data-corpus="to be or not to be, that is the question! " data-prompt="to be">Shakespeare</button>
+          <button type="button" class="preset-chip" data-corpus="tensors flow forward, gradients flow back. " data-prompt="tensors">Autograd</button>
+        </div>
         <label class="stack-label">Training text (up to 48 characters)
           <textarea id="gpt-corpus" rows="3">neural networks learn patterns and attention! </textarea>
         </label>
@@ -265,7 +278,7 @@
     </section>
 
     <!-- TAB 5: FACE RECOGNITION -->
-    <section id="tab-face" class="panel-grid two-col">
+    <section id="tab-face" class="panel-grid two-col" role="tabpanel">
       <div class="card">
         <div class="split-head">
           <div>
@@ -281,7 +294,14 @@
         </div>
 
         <div class="cam-box">
-          <div class="cam-wrap">
+          <div class="cam-wrap" id="cam-wrap">
+            <div class="cam-idle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M23 7l-7 5 7 5V7z"></path>
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+              </svg>
+              <span>Camera inactive</span>
+            </div>
             <video id="cam-video" width="320" height="240" autoplay playsinline muted></video>
             <canvas id="cam-overlay" width="320" height="240"></canvas>
           </div>
@@ -346,7 +366,7 @@
             <h2>Embedding Verification &amp; Gallery</h2>
             <p class="muted">L2-normalized cosine similarity across aligned crops and stored gallery entries.</p>
           </div>
-          <div class="badge" id="face-verdict">-</div>
+          <div class="badge" id="face-verdict">READY</div>
         </div>
 
         <div class="pred-hero">
@@ -360,11 +380,23 @@
           </div>
         </div>
 
+        <div class="sim-meter">
+          <div class="sim-track">
+            <div id="face-sim-fill" class="sim-fill"></div>
+            <span class="sim-thresh" title="Match threshold (0.60)"></span>
+          </div>
+          <div class="sim-scale">
+            <span>0.00</span>
+            <span>Match threshold: 0.60</span>
+            <span>1.00</span>
+          </div>
+        </div>
+
         <div id="face-matches" class="bench-box">Select or capture two photos to compute similarity.</div>
         <h3>Enrolled Gallery</h3>
         <div id="face-gallery" class="gallery-row"></div>
         <h3>Embedding Profile (Blue: A, Crimson: B)</h3>
-        <canvas id="face-emb-chart" width="460" height="110"></canvas>
+        <canvas id="face-emb-chart" width="560" height="116"></canvas>
         <div class="btn-row">
           <button type="button" id="face-train-both">Benchmark: Scratch vs. TF vs. PyTorch</button>
         </div>
