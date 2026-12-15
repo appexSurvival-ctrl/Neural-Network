@@ -20,11 +20,11 @@
         </svg>
         <h1>nn-scratch</h1>
         <span class="divider" aria-hidden="true">/</span>
-        <span class="subtitle">Autograd, Vision &amp; Sequence Workbench</span>
+        <span class="subtitle">Autograd, Vision &amp; Sequence Studio</span>
       </div>
       <div class="header-tools">
         <div class="status-pill" id="gpu-pill">Checking hardware...</div>
-        <button type="button" id="theme-toggle" class="btn-subtle" aria-label="Toggle color theme">Dark theme</button>
+        <button type="button" id="theme-toggle" class="btn-subtle" aria-label="Toggle color theme">Dark mode</button>
       </div>
     </div>
     <nav class="tabs" role="tablist" aria-label="Workbench modules">
@@ -79,9 +79,9 @@
         <div class="hint">
           Click the plot to add a sample point for class
           <select id="lab-click-class">
-            <option value="0">0 (Blue)</option>
-            <option value="1">1 (Crimson)</option>
-            <option value="2">2 (Green)</option>
+            <option value="0">0 (Teal)</option>
+            <option value="1">1 (Copper)</option>
+            <option value="2">2 (Slate)</option>
           </select>
         </div>
       </aside>
@@ -154,8 +154,12 @@
 
         <div class="ocr-upload-row">
           <label id="ocr-upload-zone" class="upload-zone">
-            <span class="upload-zone-title">Upload or drop handwritten digit photo (auto-inverts &amp; centers to 28x28)</span>
-            <input id="ocr-upload" type="file" accept="image/*" />
+            <span class="upload-zone-title">Drop handwritten digit image or click to browse (auto-inverts &amp; centers)</span>
+            <div class="file-trigger">
+              <span class="file-btn">Choose image</span>
+              <span id="ocr-file-name" class="file-name">PNG, JPG, WebP</span>
+            </div>
+            <input id="ocr-upload" class="sr-file-input" type="file" accept="image/*" />
           </label>
         </div>
         <div id="ocr-mnist-status" class="status-note">Draw a digit, upload a photo, or load a sample from MNIST.</div>
@@ -327,9 +331,13 @@
             <h3>Face A</h3>
             <div class="preview-frame">
               <img id="face-img-a" class="face-preview" alt="" />
-              <span class="preview-empty">No photo</span>
+              <span class="preview-empty">Drop or choose</span>
             </div>
-            <input id="face-upload-a" type="file" accept="image/*" />
+            <label class="file-trigger file-trigger-block" for="face-upload-a">
+              <span class="file-btn">Choose photo</span>
+              <span id="face-file-name-a" class="file-name">No file selected</span>
+            </label>
+            <input id="face-upload-a" class="sr-file-input" type="file" accept="image/*" />
             <select id="face-id-a" style="display:none;">
               <option value="0">Synthetic ID 0</option><option value="1">Synthetic ID 1</option>
               <option value="2">Synthetic ID 2</option><option value="3">Synthetic ID 3</option>
@@ -342,9 +350,13 @@
             <h3>Face B</h3>
             <div class="preview-frame">
               <img id="face-img-b" class="face-preview" alt="" />
-              <span class="preview-empty">No photo</span>
+              <span class="preview-empty">Drop or choose</span>
             </div>
-            <input id="face-upload-b" type="file" accept="image/*" />
+            <label class="file-trigger file-trigger-block" for="face-upload-b">
+              <span class="file-btn">Choose photo</span>
+              <span id="face-file-name-b" class="file-name">No file selected</span>
+            </label>
+            <input id="face-upload-b" class="sr-file-input" type="file" accept="image/*" />
             <select id="face-id-b" style="display:none;">
               <option value="0">Synthetic ID 0</option><option value="1">Synthetic ID 1</option>
               <option value="2">Synthetic ID 2</option><option value="3">Synthetic ID 3</option>
@@ -395,7 +407,7 @@
         <div id="face-matches" class="bench-box">Select or capture two photos to compute similarity.</div>
         <h3>Enrolled Gallery</h3>
         <div id="face-gallery" class="gallery-row"></div>
-        <h3>Embedding Profile (Blue: A, Crimson: B)</h3>
+        <h3>Embedding Profile (Teal: A, Copper: B)</h3>
         <canvas id="face-emb-chart" width="560" height="116"></canvas>
         <div class="btn-row">
           <button type="button" id="face-train-both">Benchmark: Scratch vs. TF vs. PyTorch</button>
